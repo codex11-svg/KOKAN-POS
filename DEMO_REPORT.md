@@ -173,7 +173,8 @@ The owner-only **Growth workflows** workspace contains 50 guided routines. Each 
 | `npm run lint` | Pass |
 | `npm run build` | Pass |
 | Production build smoke test | Pass: homepage returned HTTP 200; `/api/health` returned `{"ok":true}` |
+| Vercel production deployment | Pass: live from `main` at commit `0d8acf8`; homepage and `/api/health` returned HTTP 200 |
 
 UPI demo checkout generates a payment QR; it does not verify or collect money from a real payment provider. Demo transactions and attendance remain on the current device and are not production records.
 
-The production build was smoke-tested locally. A public deployment has not been performed because no production hosting project or Supabase credentials are configured.
+The latest production deployment is live at [offline-first-pos-architecture.vercel.app](https://offline-first-pos-architecture.vercel.app). The Vercel project has the required Supabase URL and publishable key configured; the Supabase project is active with its migrations applied and `platform-api` deployed with JWT verification enabled.

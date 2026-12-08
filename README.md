@@ -46,4 +46,4 @@ Before enabling real shop accounts:
 4. Run `npm ci`, `npm run typecheck`, `npm run lint`, and `npm run build`; then smoke-test owner sign-in, a local sale, sync, and `/api/health` on the deployed preview.
 5. Do not use the documented demo PINs for real accounts. Demo records and workflow progress remain device-local and never sync.
 
-This repository is prepared for hosting, but no production hosting account, project URL, or Supabase credentials are configured here; a public deployment still requires those external resources.
+The production deployment is live at [offline-first-pos-architecture.vercel.app](https://offline-first-pos-architecture.vercel.app), deployed from `main` at commit `0d8acf8`. Production homepage and `/api/health` smoke checks returned HTTP 200. The Vercel project has the required Supabase URL and publishable-key environment variables configured; the Supabase project has its migrations applied and `platform-api` deployed with JWT verification enabled.

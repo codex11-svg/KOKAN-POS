@@ -132,7 +132,16 @@ export function useBackgroundSync(enabled: boolean, storeId: string | null): Bac
   const syncingRef = useRef(false);
 
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled) {
+      const updateConnection = () => setState((current) => ({ ...current, isOnline: navigator.onLine }));
+      updateConnection();
+      window.addEventListener("online", updateConnection);
+      window.addEventListener("offline", updateConnection);
+      return () => {
+        window.removeEventListener("online", updateConnection);
+        window.removeEventListener("offline", updateConnection);
+      };
+    }
     let active = true;
     let unsubscribeCount: (() => void) | undefined;
     let observedPendingCount = 0;

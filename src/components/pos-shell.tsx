@@ -57,16 +57,18 @@ import {
   X,
 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
 import { useBackgroundSync } from "@/hooks/useBackgroundSync";
 import { useLocalData } from "@/hooks/useLocalData";
 import {
   ACTIVE_CART_ID,
   CURRENT_SHOP_ID,
+  DEMO_STORE_ID,
   createId,
   enqueueMutation,
   hashPin,
   localDb,
+  resetDemoDatabase,
   type ActiveCart,
   type Customer,
   type FeatureFlag,
@@ -89,13 +91,14 @@ import { OwnerInsights } from "@/components/owner-insights";
 import { RestockPlanner } from "@/components/restock-planner";
 import { OwnerWorkbench } from "@/components/owner-workbench";
 import { AdminMarginReview } from "@/components/admin-margin-review";
+import { OwnerGrowthWorkflows, OwnerWorkflowPulse, resetOwnerWorkflowProgress } from "@/components/owner-growth-workflows";
 import { OwnerPinModal } from "@/components/owner-pin-modal";
 import { AccessPortal } from "@/components/access-portal";
 import { KokanMark } from "@/components/kokan-mark";
 import { getSupabaseClient, type AccountAccess } from "@/lib/supabase";
 import type { Session } from "@supabase/supabase-js";
 
-type View = "pos" | "admin" | "inventory" | "customers" | "reports" | "operations" | "team" | "settings";
+type View = "pos" | "admin" | "inventory" | "customers" | "reports" | "operations" | "team" | "growth" | "settings";
 type ToastKind = "success" | "error" | "info";
 
 interface ToastMessage {
@@ -157,6 +160,7 @@ const navigation: { key: View; label: string; icon: typeof ShoppingCart; badge?:
   { key: "reports", label: "Reports", icon: BarChart3 },
   { key: "operations", label: "Operations", icon: ClipboardList },
   { key: "team", label: "Team & hours", icon: Clock3 },
+  { key: "growth", label: "Growth workflows", icon: Sparkles },
   { key: "settings", label: "Settings", icon: Settings },
 ];
 
@@ -168,6 +172,7 @@ const pageTitles: Record<View, { eyebrow: string; title: string; subtitle: strin
   reports: { eyebrow: "THE BIG PICTURE", title: "Reports", subtitle: "A clear view of how your shop is doing." },
   operations: { eyebrow: "THE DAILY SHOP RHYTHM", title: "Shop operations", subtitle: "Stock counts, purchases, cash, expenses and customer collections." },
   team: { eyebrow: "YOUR PEOPLE", title: "Team & attendance", subtitle: "Review shifts and estimated gross pay from this device." },
+  growth: { eyebrow: "OWNER PLAYBOOK", title: "Growth workflows", subtitle: "50 practical routines to help you run a healthier shop." },
   settings: { eyebrow: "MADE FOR YOUR SHOP", title: "Settings", subtitle: "Your shop, your rules, your local-first setup." },
 };
 
@@ -177,6 +182,38 @@ const featureFallbacks = [
   { id: "enable_thermal_print", key: "enable_thermal_print", label: "Thermal printing", description: "Connect an ESC/POS Bluetooth receipt printer.", enabled: true, updatedAt: 0, synced: 0 as const },
   { id: "enable_camera_scan", key: "enable_camera_scan", label: "Camera scanner", description: "Use your device camera to read product barcodes.", enabled: true, updatedAt: 0, synced: 0 as const },
 ];
+
+const demoAccess: Extract<AccountAccess, { status: "active" }> = {
+  status: "active",
+  storeId: DEMO_STORE_ID,
+  storeName: "Kokan Demo Store",
+  ownerName: "Asha Sawant",
+  phone: "+91 98765 43210",
+  area: "Ratnagiri, Maharashtra",
+  ownerPinHash: null,
+  features: {},
+  userName: "Demo account",
+};
+
+const demoModeStorageKey = "kokan-pos-demo-mode";
+const demoModeChangeEvent = "kokan-pos-demo-mode-change";
+
+function subscribeToDemoMode(onChange: () => void): () => void {
+  window.addEventListener("storage", onChange);
+  window.addEventListener(demoModeChangeEvent, onChange);
+  return () => {
+    window.removeEventListener("storage", onChange);
+    window.removeEventListener(demoModeChangeEvent, onChange);
+  };
+}
+
+function getStoredDemoMode(): boolean {
+  return window.localStorage.getItem(demoModeStorageKey) === "1";
+}
+
+function getServerDemoMode(): boolean {
+  return false;
+}
 
 function categoryStyle(category: string) {
   return categoryStyles[category] ?? { emoji: "🛍️", color: "mint" };
@@ -218,20 +255,23 @@ interface BluetoothApiLike {
 
 export function PosShell() {
   const supabase = getSupabaseClient();
+  const [demoModeOverride, setDemoModeOverride] = useState<boolean | null>(null);
+  const storedDemoMode = useSyncExternalStore(subscribeToDemoMode, getStoredDemoMode, getServerDemoMode);
+  const demoMode = demoModeOverride ?? storedDemoMode;
   const [session, setSession] = useState<Session | null>(null);
   const [authInitialized, setAuthInitialized] = useState(false);
   const authReady = !supabase || authInitialized;
   const [account, setAccount] = useState<AccountAccess | null>(null);
   const [accountLoading, setAccountLoading] = useState(false);
   const [accountError, setAccountError] = useState<string | null>(null);
-  const activeAccess = account?.status === "active" ? account : null;
-  const activeStoreId = activeAccess?.storeId ?? null;
+  const activeAccess = demoMode ? demoAccess : account?.status === "active" ? account : null;
+  const activeStoreId = demoMode ? DEMO_STORE_ID : activeAccess?.storeId ?? null;
   const activeStoreName = activeAccess?.storeName;
   const activeOwnerName = activeAccess?.ownerName;
   const activeArea = activeAccess?.area;
   const activePhone = activeAccess?.phone;
   const initialShop = useMemo(
-    () => activeStoreId
+    () => activeStoreId && !demoMode
       ? {
           shopName: activeStoreName ?? "",
           ownerName: activeOwnerName ?? "",
@@ -240,7 +280,7 @@ export function PosShell() {
           upiId: "",
         }
       : undefined,
-    [activeArea, activeOwnerName, activePhone, activeStoreId, activeStoreName],
+    [activeArea, activeOwnerName, activePhone, activeStoreId, activeStoreName, demoMode],
   );
   const { shop, products, customers, invoices, flags, staff, shifts, operations, parkedCarts, favoriteProducts, ready, error } = useLocalData(
     activeStoreId !== null,
@@ -248,7 +288,7 @@ export function PosShell() {
     initialShop,
     activeAccess?.ownerPinHash,
   );
-  const sync = useBackgroundSync(ready && activeAccess !== null, activeAccess?.storeId ?? null);
+  const sync = useBackgroundSync(ready && activeAccess !== null && !demoMode, activeAccess?.storeId ?? null);
   const [activeView, setActiveView] = useState<View>("pos");
   const [cart, setCart] = useState<ActiveCart>(emptyCart);
   const [search, setSearch] = useState("");
@@ -272,10 +312,12 @@ export function PosShell() {
   const [invoiceActionBusy, setInvoiceActionBusy] = useState(false);
   const [adminUnlocked, setAdminUnlocked] = useState(false);
   const [pendingAdminView, setPendingAdminView] = useState<View>("inventory");
+  const [demoResetConfirmOpen, setDemoResetConfirmOpen] = useState(false);
   const [pinOpen, setPinOpen] = useState(false);
   const [pinChangeOpen, setPinChangeOpen] = useState(false);
   const [pinInput, setPinInput] = useState("");
   const [pinError, setPinError] = useState("");
+
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [productModalOpen, setProductModalOpen] = useState(false);
   const [customerModalOpen, setCustomerModalOpen] = useState(false);
@@ -349,11 +391,11 @@ export function PosShell() {
   }, [supabase]);
 
   useEffect(() => {
-    if (authReady && session) void Promise.resolve().then(refreshAccount);
-  }, [authReady, refreshAccount, session]);
+    if (authReady && session && !demoMode) void Promise.resolve().then(refreshAccount);
+  }, [authReady, demoMode, refreshAccount, session]);
 
   useEffect(() => {
-    if (!session || !activeAccess) return;
+    if (!session || !activeAccess || demoMode) return;
     const refreshWhenVisible = () => {
       if (document.visibilityState === "visible") void refreshAccount();
     };
@@ -365,13 +407,39 @@ export function PosShell() {
       window.removeEventListener("focus", refreshWhenVisible);
       window.removeEventListener("online", refreshWhenVisible);
     };
-  }, [activeAccess, refreshAccount, session]);
+  }, [activeAccess, demoMode, refreshAccount, session]);
+
+  const exitDemoMode = () => {
+    setDemoModeOverride(false);
+    window.localStorage.removeItem(demoModeStorageKey);
+    window.dispatchEvent(new Event(demoModeChangeEvent));
+    setSignedInStaff(null);
+    setAdminUnlocked(false);
+    setActiveView("pos");
+  };
+
+  const enterDemoMode = () => {
+    setDemoModeOverride(true);
+    window.localStorage.setItem(demoModeStorageKey, "1");
+    window.dispatchEvent(new Event(demoModeChangeEvent));
+  };
 
   const showToast = useCallback((message: string, kind: ToastKind = "success") => {
     setToast({ id: Date.now(), message, kind });
     if (toastTimer.current) clearTimeout(toastTimer.current);
     toastTimer.current = setTimeout(() => setToast(null), 3200);
   }, []);
+
+  const resetDemoMode = async () => {
+    setDemoResetConfirmOpen(false);
+    try {
+      resetOwnerWorkflowProgress(DEMO_STORE_ID);
+      await resetDemoDatabase();
+      window.location.reload();
+    } catch (resetError) {
+      showToast(resetError instanceof Error ? `Demo data could not be reset: ${resetError.message}` : "Demo data could not be reset.", "error");
+    }
+  };
 
   const parkCurrentCart = useCallback(async () => {
     if (cart.items.length === 0) return;
@@ -532,7 +600,7 @@ export function PosShell() {
         const url = new URL(asset);
         return url.origin === window.location.origin && url.pathname.startsWith("/_next/static/");
       });
-      const cache = await caches.open("kokan-pos-shell-v3");
+      const cache = await caches.open("kokan-pos-shell-v7");
       await Promise.allSettled(assets.map(async (asset) => {
         const response = await fetch(asset, { cache: "force-cache" });
         if (response.ok) await cache.put(asset, response.clone());
@@ -1474,7 +1542,7 @@ export function PosShell() {
     );
   }
 
-  if (!session || !activeAccess) {
+  if ((!session && !demoMode) || !activeAccess) {
     return (
       <AccessPortal
         supabase={supabase}
@@ -1482,6 +1550,7 @@ export function PosShell() {
         account={account}
         accountLoading={accountLoading}
         accountError={accountError}
+        onTryDemo={enterDemoMode}
         onRefresh={() => void refreshAccount()}
         onSignOut={() => void supabase?.auth.signOut()}
       />
@@ -1513,6 +1582,7 @@ export function PosShell() {
   if (!signedInStaff) {
     return (
       <StaffSignInScreen
+        demoMode={demoMode}
         shopName={shop?.shopName ?? "Your shop"}
         staff={staff}
         name={staffLoginName}
@@ -1522,7 +1592,7 @@ export function PosShell() {
         onNameChange={(value) => { setStaffLoginName(value); setStaffLoginError(""); }}
         onPinChange={(value) => { setStaffLoginPin(value.replace(/\D/g, "").slice(0, 8)); setStaffLoginError(""); }}
         onSubmit={signInStaff}
-        onOwnerSignOut={() => void supabase?.auth.signOut()}
+        onOwnerSignOut={() => demoMode ? exitDemoMode() : void supabase?.auth.signOut()}
       />
     );
   }
@@ -1540,15 +1610,17 @@ export function PosShell() {
   const filteredCustomerOptions = customers.filter((customer) =>
     `${customer.name} ${customer.phone}`.toLocaleLowerCase().includes(customerLookup.trim().toLocaleLowerCase()),
   ).slice(0, 8);
-  const syncLabel = !sync.isOnline
-    ? "Working offline"
-    : sync.syncing
-      ? "Syncing changes"
-      : sync.lastError
-        ? "Sync needs attention"
-        : sync.pendingCount
-          ? `${sync.pendingCount} to sync`
-          : "All changes saved";
+  const syncLabel = demoMode
+    ? sync.isOnline ? "Demo · local only" : "Offline demo · local only"
+    : !sync.isOnline
+      ? "Working offline"
+      : sync.syncing
+        ? "Syncing changes"
+        : sync.lastError
+          ? "Sync needs attention"
+          : sync.pendingCount
+            ? `${sync.pendingCount} to sync`
+            : "All changes saved";
 
   return (
     <div className="app-shell">
@@ -1614,6 +1686,7 @@ export function PosShell() {
             <p>{title.subtitle}</p>
           </div>
           <div className="topbar-actions">
+            {demoMode && <div className="demo-mode-badge"><span>DEMO · LOCAL ONLY</span><button type="button" onClick={() => setDemoResetConfirmOpen(true)}>Reset</button><button type="button" onClick={exitDemoMode}>Exit</button></div>}
             <div className={`top-sync-pill ${!sync.isOnline || sync.lastError ? "top-sync-offline" : ""}`} title={sync.lastError ?? syncLabel}>
               {sync.isOnline ? <span className="online-indicator" /> : <WifiOff size={14} />}
               <span>{syncLabel}</span>
@@ -1629,6 +1702,8 @@ export function PosShell() {
         <div className="page-content">
           {activeView === "admin" && (
             <AdminDashboard
+              demoMode={demoMode}
+              storeId={activeStoreId ?? ""}
               shop={shop}
               products={products}
               customers={customers}
@@ -1854,12 +1929,24 @@ export function PosShell() {
 
           {activeView === "team" && (
             <TeamAttendanceView
+              demoMode={demoMode}
               staff={staff}
               shifts={shifts}
               onAddStaff={() => setStaffModalOpen(true)}
               onUpdateRate={updateStaffRate}
               onToggleActive={setStaffActive}
               onCloseShift={closeStaffShift}
+            />
+          )}
+
+          {activeView === "growth" && (
+            <OwnerGrowthWorkflows
+              storeId={activeStoreId ?? ""}
+              products={products}
+              customers={customers}
+              invoices={invoices}
+              operations={operations}
+              onNavigate={requestView}
             />
           )}
 
@@ -1878,7 +1965,7 @@ export function PosShell() {
               onChangeOwnerPin={() => setPinChangeOpen(true)}
               onPrintTest={() => void printThermalReceipt()}
               printerBusy={printerBusy}
-              onSignOut={() => void supabase?.auth.signOut()}
+              onSignOut={() => demoMode ? exitDemoMode() : void supabase?.auth.signOut()}
             />
           )}
         </div>
@@ -1888,6 +1975,15 @@ export function PosShell() {
         <button className="mobile-cart-fab" onClick={() => setMobileCartOpen(true)}><ShoppingCart size={17} /><span>View ticket</span><b>{cartQuantity}</b><strong>{formatMoney(cartTotal)}</strong></button>
       )}
 
+      {demoResetConfirmOpen && (
+        <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && setDemoResetConfirmOpen(false)}>
+          <section className="modal-card" role="alertdialog" aria-modal="true" aria-labelledby="demo-reset-title">
+            <div className="modal-heading"><div><span className="eyebrow">LOCAL DEMO</span><h2 id="demo-reset-title">Reset demo data?</h2></div><button className="icon-button" onClick={() => setDemoResetConfirmOpen(false)} aria-label="Cancel reset"><X size={18} /></button></div>
+            <p>This restores the original sample data and removes changes made in this demo on this device only.</p>
+            <div className="modal-actions"><button className="button button-secondary" type="button" onClick={() => setDemoResetConfirmOpen(false)}>Cancel</button><button className="button button-primary" type="button" onClick={() => void resetDemoMode()}>Reset demo</button></div>
+          </section>
+        </div>
+      )}
       {cameraOpen && <CameraScanner onDetected={handleScannedValue} onClose={() => setCameraOpen(false)} />}
       {recentReceiptsOpen && (
         <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && setRecentReceiptsOpen(false)}>
@@ -1963,7 +2059,7 @@ export function PosShell() {
             <button className="button button-primary button-full payment-confirm-button" onClick={() => void finishSale()} disabled={saleSaving || (paymentMode === "upi" && !shop?.upiId.trim()) || (paymentMode === "khata" && !selectedCustomer) || (paymentMode === "cash" && (Number(cashGiven) || 0) < cartTotal)}>
               {saleSaving ? <><span className="button-spinner" /> Saving sale on this device…</> : <><CheckCircle2 size={17} /> {paymentMode === "khata" ? "Charge customer" : paymentMode === "upi" ? "Payment received · Complete sale" : "Complete cash sale"}</>}
             </button>
-            <p className="offline-payment-note"><ShieldCheck size={13} /> Sale is recorded locally first. Sync happens in the background.</p>
+            <p className="offline-payment-note"><ShieldCheck size={13} /> {demoMode ? "Demo sales stay on this device and never sync." : "Sale is recorded locally first. Sync happens in the background."}</p>
           </section>
         </div>
       )}
@@ -2002,6 +2098,7 @@ export function PosShell() {
 }
 
 function StaffSignInScreen({
+  demoMode,
   shopName,
   staff,
   name,
@@ -2013,6 +2110,7 @@ function StaffSignInScreen({
   onSubmit,
   onOwnerSignOut,
 }: {
+  demoMode: boolean;
   shopName: string;
   staff: StaffMember[];
   name: string;
@@ -2043,6 +2141,7 @@ function StaffSignInScreen({
         <span className="section-eyebrow">WELCOME TO YOUR SHIFT</span>
         <h1>{shopName}</h1>
         <p>Enter your name and personal PIN. We’ll record your clock-in on this device.</p>
+        {demoMode && <div className="demo-login-hint" role="note"><Sparkles size={15} /><span><strong>Demo logins</strong> Owner: Asha Sawant / 0427 · Cashier: Ravi Patil / 1234 · Admin: Meera Kulkarni / 2345</span></div>}
         <form className="access-form" onSubmit={onSubmit}>
           <label className="form-label">YOUR NAME<input className="form-input" autoComplete="username" value={name} onChange={(event) => onNameChange(event.target.value)} required autoFocus placeholder="Enter your name" /></label>
           <label className="form-label">PERSONAL PIN<input className="form-input" type="password" inputMode="numeric" autoComplete="current-password" value={pin} onChange={(event) => onPinChange(event.target.value)} required minLength={4} maxLength={8} placeholder="4–8 digits" /></label>
@@ -2051,14 +2150,15 @@ function StaffSignInScreen({
             {isLocked ? "Please wait before retrying" : "Sign in & start shift"} <ArrowUpRight size={16} />
           </button>
         </form>
-        <div className="staff-login-note"><Clock3 size={15} /><span>{activeCount} active team {activeCount === 1 ? "member" : "members"} · Attendance saves locally first and syncs when online.</span></div>
-        <button className="text-button staff-login-signout" type="button" onClick={onOwnerSignOut}>Sign out of the store account</button>
+        <div className="staff-login-note"><Clock3 size={15} /><span>{activeCount} active team {activeCount === 1 ? "member" : "members"} · {demoMode ? "Demo attendance stays on this device." : "Attendance saves locally first and syncs when online."}</span></div>
+        <button className="text-button staff-login-signout" type="button" onClick={onOwnerSignOut}>{demoMode ? "Exit demo" : "Sign out of the store account"}</button>
       </section>
     </main>
   );
 }
 
 function TeamAttendanceView({
+  demoMode,
   staff,
   shifts,
   onAddStaff,
@@ -2066,6 +2166,7 @@ function TeamAttendanceView({
   onToggleActive,
   onCloseShift,
 }: {
+  demoMode: boolean;
   staff: StaffMember[];
   shifts: StaffShift[];
   onAddStaff: () => void;
@@ -2148,12 +2249,14 @@ function TeamAttendanceView({
           })}
         </tbody></table></div> : <div className="admin-empty-state"><Clock3 size={22} /><strong>No shifts recorded yet</strong><span>Team members’ shifts appear here after they sign in.</span></div>}
       </section>
-      <p className="attendance-disclaimer"><ShieldCheck size={14} /> Attendance and hourly rates sync when online; the export is a backup. Gross pay is an estimate and does not include breaks, overtime, deductions, or payroll compliance calculations.</p>
+      <p className="attendance-disclaimer"><ShieldCheck size={14} /> {demoMode ? "Demo attendance and hourly rates remain on this device; the export is a backup." : "Attendance and hourly rates sync when online; the export is a backup."} Gross pay is an estimate and does not include breaks, overtime, deductions, or payroll compliance calculations.</p>
     </section>
   );
 }
 
 function AdminDashboard({
+  demoMode,
+  storeId,
   shop,
   products,
   customers,
@@ -2167,6 +2270,8 @@ function AdminDashboard({
   onAddCustomer,
   onAddStaff,
 }: {
+  demoMode: boolean;
+  storeId: string;
   shop: ShopProfile | null;
   products: Product[];
   customers: Customer[];
@@ -2214,6 +2319,7 @@ function AdminDashboard({
           <p>Here’s what’s happening at {shop?.shopName ?? "your shop"} today.</p>
         </div>
         <div className="admin-welcome-actions">
+          <button className="button button-secondary" onClick={() => onNavigate("growth")}><Sparkles size={16} /> Growth workflows</button>
           <button className="button button-secondary" onClick={() => onNavigate("pos")}><ShoppingCart size={16} /> Open checkout</button>
           <button className="button button-primary" onClick={onAddProduct}><Plus size={16} /> Add product</button>
         </div>
@@ -2225,6 +2331,15 @@ function AdminDashboard({
         <MetricCard icon={<CircleAlert size={19} />} label="Low stock" value={String(lowStockProducts.length)} detail={lowStockProducts.length ? "Products need a restock" : "All shelves look healthy"} tone={lowStockProducts.length ? "amber" : "green"} />
         <MetricCard icon={<Wallet size={19} />} label="Khata outstanding" value={formatMoney(outstandingBalance)} detail={`${customers.filter((customer) => customer.currentBalance > 0).length} customers with a balance`} tone="violet" />
       </div>
+
+      <OwnerWorkflowPulse
+        storeId={storeId}
+        products={products}
+        customers={customers}
+        invoices={invoices}
+        isOnline={isOnline}
+        onNavigate={onNavigate}
+      />
 
       <div className="admin-dashboard-grid">
         <section className="data-card admin-sales-card">
@@ -2249,7 +2364,7 @@ function AdminDashboard({
         <section className="data-card admin-status-card">
           <div className="data-card-toolbar"><div><h3>Store status</h3><span>Your local-first setup</span></div><ShieldCheck size={18} className="admin-status-shield" /></div>
           <div className="admin-status-list">
-            <div><span className={`admin-status-dot${isOnline ? " admin-status-dot-online" : ""}`} /><span><strong>{isOnline ? "Internet connected" : "Working offline"}</strong><small>{isOnline ? "Background sync is available" : "Sales are saved safely on this device"}</small></span></div>
+            <div><span className={`admin-status-dot${isOnline ? " admin-status-dot-online" : ""}`} /><span><strong>{isOnline ? "Internet connected" : "Working offline"}</strong><small>{demoMode ? "Demo data stays on this device" : isOnline ? "Background sync is available" : "Sales are saved safely on this device"}</small></span></div>
             <div><span className="admin-status-symbol"><Activity size={15} /></span><span><strong>{syncLabel}</strong><small>{pendingCount ? `${pendingCount} change${pendingCount === 1 ? "" : "s"} waiting to sync` : "Your latest changes are up to date"}</small></span></div>
             <div><span className="admin-status-symbol"><Users size={15} /></span><span><strong>{activeStaff.length} active team {activeStaff.length === 1 ? "member" : "members"}</strong><small>Owner access protected by a PIN</small></span></div>
           </div>

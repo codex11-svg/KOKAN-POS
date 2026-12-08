@@ -12,6 +12,7 @@ interface AccessPortalProps {
   account: AccountAccess | null;
   accountLoading: boolean;
   accountError: string | null;
+  onTryDemo: () => void;
   onRefresh: () => void;
   onSignOut: () => void;
 }
@@ -29,6 +30,7 @@ export function AccessPortal({
   account,
   accountLoading,
   accountError,
+  onTryDemo,
   onRefresh,
   onSignOut,
 }: AccessPortalProps) {
@@ -198,6 +200,11 @@ export function AccessPortal({
             <button type="button" className="button button-secondary button-full" onClick={onRefresh}>Check access status</button>
           </div>
         )}
+
+        <button type="button" className="button button-secondary button-full demo-launch-button" onClick={onTryDemo}>
+          <Store size={16} /> Explore the local demo store
+        </button>
+        <p className="demo-mode-note">Sample sales stay in a separate device-local sandbox. No account or internet required.</p>
 
         <div className="access-footer">
           {session ? (

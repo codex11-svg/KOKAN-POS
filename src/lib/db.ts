@@ -2,6 +2,7 @@ import Dexie, { type Table } from "dexie";
 
 export const CURRENT_SHOP_ID = "current_shop";
 export const ACTIVE_CART_ID = "current_cart";
+export const DEMO_STORE_ID = "demo";
 
 export type PaymentMode = "cash" | "upi" | "khata";
 export type StaffRole = "owner" | "admin" | "cashier";
@@ -281,6 +282,12 @@ export async function enqueueMutation(actionType: SyncActionType, payload: unkno
   });
 }
 
+export async function resetDemoDatabase(): Promise<void> {
+  if (activeStoreId !== DEMO_STORE_ID) throw new Error("The demo database is not currently selected.");
+  await localDb.delete();
+  activeStoreId = null;
+}
+
 const seedProducts: Omit<Product, "id" | "updatedAt" | "synced">[] = [
   { name: "Fresh milk · 500 ml", barcode: "8901030875375", category: "Dairy", unit: "pack", sellingPrice: 32, costPrice: 26, stockQty: 24 },
   { name: "Kokan poha · 1 kg", barcode: "8906014561028", category: "Grocery", unit: "bag", sellingPrice: 85, costPrice: 62, stockQty: 18 },
@@ -330,6 +337,7 @@ async function initializeLocalDatabaseForStore(
   selectLocalStore(storeId);
   await localDb.open();
   const now = Date.now();
+  const isDemoStore = storeId === DEMO_STORE_ID;
   const defaultOwnerPinHash = await hashPin("0427");
   const ownerPinHash = initialOwnerPinHash || defaultOwnerPinHash;
 
@@ -340,11 +348,11 @@ async function initializeLocalDatabaseForStore(
       if (!(await localDb.shop_profile.get(CURRENT_SHOP_ID))) {
         const profile: ShopProfile = {
           id: CURRENT_SHOP_ID,
-          shopName: initialShop?.shopName ?? "Kokan Corner",
-          ownerName: initialShop?.ownerName ?? "Shop owner",
-          area: initialShop?.area ?? "",
-          phone: initialShop?.phone ?? "",
-          upiId: initialShop?.upiId ?? "",
+          shopName: initialShop?.shopName ?? (isDemoStore ? "Kokan Demo Store" : "Kokan Corner"),
+          ownerName: initialShop?.ownerName ?? (isDemoStore ? "Asha Sawant" : "Shop owner"),
+          area: initialShop?.area ?? (isDemoStore ? "Ratnagiri, Maharashtra" : ""),
+          phone: initialShop?.phone ?? (isDemoStore ? "+91 98765 43210" : ""),
+          upiId: initialShop?.upiId ?? (isDemoStore ? "kokandemo@upi" : ""),
           updatedAt: now,
         };
         await localDb.shop_profile.add(profile);
@@ -382,7 +390,7 @@ async function initializeLocalDatabaseForStore(
       if ((await localDb.staff.count()) === 0) {
         const owner: StaffMember = {
           id: createId(),
-          name: initialShop?.ownerName ?? "Shop owner",
+          name: initialShop?.ownerName ?? (isDemoStore ? "Asha Sawant" : "Shop owner"),
           role: "owner",
           active: true,
           pinHash: ownerPinHash,
@@ -411,4 +419,151 @@ async function initializeLocalDatabaseForStore(
       }
     },
   );
+
+  if (isDemoStore) await initializeDemoHistory();
+}
+
+async function initializeDemoHistory(): Promise<void> {
+  const now = Date.now();
+  const products = await localDb.products.toArray();
+  const customers = await localDb.customers.toArray();
+  const team: StaffMember[] = [
+    { id: "demo-cashier-ravi", name: "Ravi Patil", role: "cashier", active: true, pinHash: await hashPin("1234"), hourlyRate: 90, updatedAt: now, synced: 0 },
+    { id: "demo-admin-meera", name: "Meera Kulkarni", role: "admin", active: true, pinHash: await hashPin("2345"), hourlyRate: 120, updatedAt: now, synced: 0 },
+  ];
+  for (const member of team) {
+    if (!(await localDb.staff.get(member.id))) await localDb.staff.add(member);
+  }
+
+  if (products.length === 0 || customers.length === 0 || (await localDb.invoices.count()) > 0) return;
+
+  const invoices: Invoice[] = Array.from({ length: 50 }, (_, index) => {
+    const firstProduct = products[(index * 3) % products.length];
+    const secondProduct = products[(index * 3 + 5) % products.length];
+    const firstQuantity = 1 + (index % 2);
+    const items: InvoiceItem[] = [{
+      productId: firstProduct.id,
+      name: firstProduct.name,
+      category: firstProduct.category,
+      quantity: firstQuantity,
+      unit: firstProduct.unit,
+      unitPrice: firstProduct.sellingPrice,
+      unitCost: firstProduct.costPrice,
+      lineTotal: firstProduct.sellingPrice * firstQuantity,
+    }];
+    if (index % 3 === 0 && secondProduct.id !== firstProduct.id) {
+      items.push({
+        productId: secondProduct.id,
+        name: secondProduct.name,
+        category: secondProduct.category,
+        quantity: 1,
+        unit: secondProduct.unit,
+        unitPrice: secondProduct.sellingPrice,
+        unitCost: secondProduct.costPrice,
+        lineTotal: secondProduct.sellingPrice,
+      });
+    }
+    const subtotal = items.reduce((sum, item) => sum + item.lineTotal, 0);
+    const discount = index % 5 === 0 ? Math.min(10, subtotal) : 0;
+    const customer = index % 4 === 0 ? null : customers[index % customers.length];
+    const paymentMode: PaymentMode = index % 9 === 0 && customer ? "khata" : index % 3 === 0 ? "upi" : "cash";
+    return {
+      id: `DEMO-${String(index + 1).padStart(4, "0")}`,
+      customerId: customer?.id ?? null,
+      customerName: customer?.name ?? null,
+      customerPhone: customer?.phone ?? null,
+      items,
+      subtotal,
+      discount,
+      totalAmount: subtotal - discount,
+      paymentMode,
+      createdAt: now - index * 4 * 60 * 60 * 1000,
+      synced: 1,
+    };
+  });
+  const operations: OperationsRecord[] = [];
+  for (let index = 0; index < 5; index += 1) {
+    const createdAt = now - (index + 1) * 24 * 60 * 60 * 1000;
+    operations.push({
+      id: `demo-expense-${index + 1}`,
+      payload: { kind: "expense", category: ["Supplies", "Transport", "Utilities", "Packaging", "Maintenance"][index], amount: 120 + index * 35, description: "Sample demo expense", paymentMode: index % 2 === 0 ? "cash" : "upi" },
+      createdAt,
+      updatedAt: createdAt,
+      synced: 1,
+    });
+  }
+  for (let index = 0; index < 3; index += 1) {
+    const product = products[index];
+    const createdAt = now - (index + 2) * 24 * 60 * 60 * 1000;
+    operations.push({
+      id: `demo-purchase-${index + 1}`,
+      payload: { kind: "purchase", supplier: ["Konkan Wholesale", "Ratnagiri Traders", "Sahyadri Foods"][index], productId: product.id, productName: product.name, quantity: 8 + index * 2, unitCost: product.costPrice, total: (8 + index * 2) * product.costPrice, note: "Sample demo stock receipt" },
+      createdAt,
+      updatedAt: createdAt,
+      synced: 1,
+    });
+  }
+  const returnInvoice = invoices[2];
+  const returnedItem = returnInvoice.items[0];
+  operations.push({
+    id: "demo-return-1",
+    payload: {
+      kind: "return",
+      invoiceId: returnInvoice.id,
+      invoiceNumber: returnInvoice.id.slice(-4),
+      paymentMode: returnInvoice.paymentMode,
+      productId: returnedItem.productId,
+      productName: returnedItem.name,
+      quantity: 1,
+      amount: returnedItem.unitPrice,
+      profitReversal: returnedItem.unitPrice - returnedItem.unitCost,
+    },
+    createdAt: now - 2 * 60 * 60 * 1000,
+    updatedAt: now - 2 * 60 * 60 * 1000,
+    synced: 1,
+  });
+  const customerWithBalance = customers.find((customer) => customer.currentBalance > 0);
+  if (customerWithBalance) {
+    operations.push({
+      id: "demo-customer-payment-1",
+      payload: { kind: "customer_payment", customerId: customerWithBalance.id, customerName: customerWithBalance.name, amount: Math.min(100, customerWithBalance.currentBalance), note: "Sample demo collection" },
+      createdAt: now - 3 * 60 * 60 * 1000,
+      updatedAt: now - 3 * 60 * 60 * 1000,
+      synced: 1,
+    });
+  }
+  for (let index = 0; index < 2; index += 1) {
+    const expectedCash = 1450 + index * 320;
+    const countedCash = expectedCash + (index === 0 ? 20 : -10);
+    const createdAt = now - (index + 1) * 12 * 60 * 60 * 1000;
+    operations.push({
+      id: `demo-cash-close-${index + 1}`,
+      payload: {
+        kind: "cash_close",
+        dateKey: new Date(createdAt).toLocaleDateString("en-CA"),
+        openingFloat: 500,
+        countedCash,
+        expectedCash,
+        variance: countedCash - expectedCash,
+      },
+      createdAt,
+      updatedAt: createdAt,
+      synced: 1,
+    });
+  }
+  const shifts: StaffShift[] = team.map((member, index) => ({
+    id: `demo-shift-${index + 1}`,
+    staffId: member.id,
+    staffName: member.name,
+    startedAt: now - (index + 1) * 24 * 60 * 60 * 1000 - 8 * 60 * 60 * 1000,
+    endedAt: now - (index + 1) * 24 * 60 * 60 * 1000,
+    hourlyRate: member.hourlyRate ?? 0,
+    updatedAt: now - (index + 1) * 24 * 60 * 60 * 1000,
+    synced: 1,
+  }));
+  await localDb.transaction("rw", [localDb.invoices, localDb.operations, localDb.staff_shifts], async () => {
+    await localDb.invoices.bulkAdd(invoices);
+    await localDb.operations.bulkAdd(operations);
+    await localDb.staff_shifts.bulkAdd(shifts);
+  });
 }

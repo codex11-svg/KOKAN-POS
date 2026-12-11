@@ -157,7 +157,7 @@ The owner-only **Growth workflows** workspace contains 50 guided routines. Each 
 
 This feature batch adds distinct name-based product icons, whole-card add behavior, visible price/unit/stock, in-cart quantity badges with tile-level decrement, category counts, owner-controlled category reordering persisted per store, a favorites/top-sellers row, and a persisted compact-grid toggle. Search recognizes common Marathi/Hindi aliases, and a no-result quick-create path opens the product editor with the search term prefilled behind the owner PIN.
 
-Measured products open a quantity sheet with common weights; custom one-off items can be entered with a name, price, quantity, and unit without changing catalog stock. Cart lines support item notes/modifiers. Checkout also has inline customer creation and balance display, a demo-only staff switcher that requires the next employee's PIN, cashier discounts capped at 5% until owner tools are unlocked, and F9/Cmd+Enter payment shortcuts. The camera scanner can remain open for continuous scans and uses device vibration where supported. Demo fixture writes now use idempotent IndexedDB `put`/`bulkPut` operations.
+Measured products open a quantity sheet with common weights; custom one-off items can be entered with a name, price, quantity, and unit without changing catalog stock. Cart lines support item notes/modifiers. Checkout also has inline customer creation and balance display, a demo-only staff switcher that requires the next employee's PIN, cashier discounts capped at 5% until owner tools are unlocked, and F9/Cmd+Enter payment shortcuts. The camera scanner uses a local ZXing decoder for browsers without the native BarcodeDetector API, prefers the phone's rear camera, can remain open for continuous scans, and uses device vibration where supported. It displays explicit secure-context, permission, missing-camera, and in-use errors; closing the scanner stops its camera stream. Camera video is processed locally and not uploaded. Demo fixture writes now use idempotent IndexedDB `put`/`bulkPut` operations.
 
 Inventory now accepts validated CSV imports, updates matching products by barcode, and provides an import template. Customer checkout creation selects the new customer immediately; customers with a balance and valid phone number have a prefilled WhatsApp reminder link. Staff check-in disables browser password autofill for the PIN and includes an on-screen keypad.
 
@@ -206,7 +206,8 @@ This batch includes split tender, order types/tokens, customer display, loyalty,
 | CSV catalog import | Pass: quoted product names imported with stock, prices, unit, category, and barcode |
 | Khata reminders | Pass: due customers with phone numbers receive prefilled WhatsApp links |
 | Reset after browser tests | Pass: confirmation restored the isolated demo and returned to staff check-in without a seeding error |
-| Continuous camera scan | Not device-tested: requires camera permission and a browser with BarcodeDetector support |
+| Camera scanner permission handling | Pass: browser smoke test simulated denied permission; clear recovery guidance appeared and closing the modal succeeded |
+| Phone camera barcode decode and product add | Not physically device-tested: requires HTTPS and camera permission on a phone; integrated browser had no usable camera feed |
 | Cloud sync in demo mode | Disabled by design |
 | `npm run typecheck` | Pass |
 | `npm run lint` | Pass |

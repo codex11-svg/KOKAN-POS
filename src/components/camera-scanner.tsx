@@ -1,13 +1,8 @@
 "use client";
 
+import { BrowserMultiFormatReader } from "@zxing/browser";
 import { Camera, CircleHelp, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-
-type DetectedBarcode = { rawValue: string };
-type BarcodeDetectorLike = {
-  detect: (source: HTMLVideoElement) => Promise<DetectedBarcode[]>;
-};
-type BarcodeDetectorConstructor = new (options?: { formats?: string[] }) => BarcodeDetectorLike;
 
 interface CameraScannerProps {
   continuous: boolean;
@@ -21,6 +16,7 @@ export function CameraScanner({ continuous, onContinuousChange, onDetected, onCl
   const [message, setMessage] = useState("Starting your camera…");
   const [cameraError, setCameraError] = useState<string | null>(null);
   const lastDetected = useRef<{ value: string; at: number } | null>(null);
+  const singleScanHandled = useRef(false);
   const continuousRef = useRef(continuous);
   const onDetectedRef = useRef(onDetected);
 
@@ -31,69 +27,73 @@ export function CameraScanner({ continuous, onContinuousChange, onDetected, onCl
 
   useEffect(() => {
     let active = true;
-    let stream: MediaStream | null = null;
-    let frame = 0;
+    let stopScanner: (() => void) | null = null;
+    const video = videoRef.current;
+
+    const handleDetected = (value: string) => {
+      const normalizedValue = value.trim();
+      if (!active || !normalizedValue || singleScanHandled.current) return;
+
+      const now = Date.now();
+      const previous = lastDetected.current;
+      const keepScanning = continuousRef.current;
+      const shouldHandle = !keepScanning || previous?.value !== normalizedValue || now - previous.at > 1800;
+      if (!shouldHandle) return;
+
+      lastDetected.current = { value: normalizedValue, at: now };
+      if (navigator.vibrate) navigator.vibrate(70);
+      onDetectedRef.current(normalizedValue);
+
+      if (keepScanning) {
+        setMessage(`Scanned ${normalizedValue} · scan the next item`);
+      } else {
+        singleScanHandled.current = true;
+        stopScanner?.();
+      }
+    };
 
     const start = async () => {
       try {
+        if (!window.isSecureContext) {
+          setCameraError("Camera access requires a secure connection (HTTPS). Open this POS over HTTPS, or use product search.");
+          return;
+        }
         if (!navigator.mediaDevices?.getUserMedia) {
           setCameraError("Camera access is not available in this browser. You can still use a USB or Bluetooth scanner.");
           return;
         }
-        const detectorApi = (window as Window & { BarcodeDetector?: BarcodeDetectorConstructor }).BarcodeDetector;
-        if (!detectorApi) {
-          setCameraError("Live barcode decoding is not supported here. Use a hardware scanner or product search instead.");
-          return;
-        }
-        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false });
-        if (!active) {
-          stream.getTracks().forEach((track) => track.stop());
-          return;
-        }
-        const video = videoRef.current;
         if (!video) return;
-        video.srcObject = stream;
-        await video.play();
-        const detector = new detectorApi({ formats: ["ean_13", "ean_8", "upc_a", "upc_e", "code_128", "qr_code"] });
+        const reader = new BrowserMultiFormatReader();
+        const controls = await reader.decodeFromVideoDevice(undefined, video, (result) => {
+          if (result) handleDetected(result.getText());
+        });
+        stopScanner = controls.stop;
+        if (!active || singleScanHandled.current) {
+          controls.stop();
+          return;
+        }
         setMessage("Hold a barcode inside the frame");
-
-        const scanFrame = async () => {
-          if (!active || !videoRef.current) return;
-          try {
-            if (videoRef.current.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
-              const codes = await detector.detect(videoRef.current);
-              const value = codes.find((code) => code.rawValue.trim())?.rawValue;
-              if (value) {
-                const normalizedValue = value.trim();
-                const now = Date.now();
-                const keepScanning = continuousRef.current;
-                const previous = lastDetected.current;
-                const shouldHandle = !keepScanning || previous?.value !== normalizedValue || (previous !== null && now - previous.at > 1800);
-                if (shouldHandle) {
-                  lastDetected.current = { value: normalizedValue, at: now };
-                  if (navigator.vibrate) navigator.vibrate(70);
-                  onDetectedRef.current(normalizedValue);
-                  if (keepScanning) setMessage(`Scanned ${normalizedValue} · scan the next item`);
-                }
-                if (!keepScanning) return;
-              }
-            }
-          } catch {
-            setMessage("Keep the barcode steady and try again");
-          }
-          if (active) frame = window.requestAnimationFrame(() => void scanFrame());
-        };
-        frame = window.requestAnimationFrame(() => void scanFrame());
-      } catch {
-        if (active) setCameraError("Camera permission was blocked or the camera is in use. Try a barcode wedge or product search.");
+      } catch (error) {
+        if (!active) return;
+        const errorName = error instanceof Error ? error.name : "";
+        if (errorName === "NotAllowedError" || errorName === "PermissionDeniedError") {
+          setCameraError("Camera access was denied. Allow camera access in your browser settings, then reopen the scanner.");
+        } else if (errorName === "NotFoundError" || errorName === "DevicesNotFoundError") {
+          setCameraError("No camera was found on this device. Use a USB or Bluetooth scanner, or search for the product.");
+        } else if (errorName === "NotReadableError" || errorName === "TrackStartError") {
+          setCameraError("The camera is already in use by another app. Close it and try again.");
+        } else {
+          setCameraError("Could not start camera scanning. Check camera permission and try again, or use product search.");
+        }
       }
     };
 
-    void start();
+    const startupTimer = window.setTimeout(() => void start(), 0);
     return () => {
       active = false;
-      window.cancelAnimationFrame(frame);
-      stream?.getTracks().forEach((track) => track.stop());
+      window.clearTimeout(startupTimer);
+      stopScanner?.();
+      if (video) video.srcObject = null;
     };
   }, []);
 

@@ -167,9 +167,7 @@ Owner insights now include a 24-hour sales heatmap for the selected period, and 
 
 The latest completion pass adds split-tender checkout, counter/takeaway/dine-in order types with daily tokens, an opened `/customer-display` window synced through `BroadcastChannel`, loyalty points earned from completed tickets, active staff restoration across reloads, dark/high-contrast themes, English/Marathi/Hindi preference state, and password-encrypted local backup/restore. A Supabase workflow migration and matching `platform-api` mapping are included for split tenders, order metadata, expiry dates, and loyalty fields.
 
-This batch is local to the current branch and has not been pushed or deployed.
-
-The complete 50-item backlog is not finished in this batch. Remaining work includes split tender, order types/tokens, KOT, expiry batches, loyalty, expense receipt photos, blind opening/closing float controls, immutable audit events, shift restoration across reloads, conflict resolution, encrypted backup/restore, configurable receipts, customer display, category reordering, and theme/language settings. Some listed workflows were already present before this batch (for example returns, purchase entry, low-stock filters, QR checkout, and receipt search).
+This batch includes split tender, order types/tokens, customer display, loyalty, theme/language preferences, active-shift restoration, and encrypted backup/restore. Remaining work includes KOT status controls, receipt photo capture, blind shift-count inputs, immutable audit events, conflict-resolution diffs, configurable receipt templates, and regional label translation. Other listed workflows were already present in the prior batch (for example returns, purchase entry, low-stock filters, QR checkout, and receipt search).
 
 ## Demo test results
 
@@ -215,8 +213,8 @@ The complete 50-item backlog is not finished in this batch. Remaining work inclu
 | `npm run build` | Pass |
 | `git diff --check` | Pass |
 | Production build smoke test | Pass: homepage returned HTTP 200; `/api/health` returned `{"ok":true}` |
-| Vercel production deployment | Pass: live from `main` at commit `0d8acf8`; homepage and `/api/health` returned HTTP 200 |
+| Vercel production deployment | Pass: branch deployment ready; `/api/health` returned `{"ok":true}` |
 
 UPI demo checkout generates a payment QR; it does not verify or collect money from a real payment provider. Demo transactions and attendance remain on the current device and are not production records.
 
-The latest production deployment is live at [offline-first-pos-architecture.vercel.app](https://offline-first-pos-architecture.vercel.app). The Vercel project has the required Supabase URL and publishable key configured; the Supabase project is active with its migrations applied and `platform-api` deployed with JWT verification enabled.
+The latest branch deployment is live at [feature-collection-demo-report.vercel.app](https://feature-collection-demo-report.vercel.app). Supabase migration and edge-function source updates are included in the pushed branch, but applying them to production requires a Supabase access token or dashboard session.

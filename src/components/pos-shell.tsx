@@ -29,6 +29,7 @@ import {
   LogOut,
   MessageCircle,
   Minus,
+  Monitor,
   Package,
   Pencil,
   Phone,
@@ -80,6 +81,8 @@ import {
   type OperationsRecord,
   type OutboxMutation,
   type ParkedCart,
+  type OrderType,
+  type PaymentTender,
   type PaymentMode,
   type Product,
   type ShopProfile,
@@ -363,7 +366,7 @@ function initials(name: string): string {
 }
 
 function getPaymentLabel(mode: PaymentMode): string {
-  return mode === "upi" ? "UPI" : mode === "khata" ? "Khata" : "Cash";
+  return mode === "upi" ? "UPI" : mode === "khata" ? "Khata" : mode === "split" ? "Split tender" : "Cash";
 }
 
 interface BluetoothCharacteristicLike {
@@ -449,6 +452,26 @@ export function PosShell() {
   });
   const categoryOrder = useMemo(() => categoryOrders[activeStoreId ?? "local"] ?? [], [activeStoreId, categoryOrders]);
   const [categoryReorderMode, setCategoryReorderMode] = useState(false);
+  const [themeMode, setThemeMode] = useState<"light" | "dark" | "high-contrast">(() => {
+    if (typeof window === "undefined") return "light";
+    const saved = window.localStorage.getItem("kokan-pos-theme");
+    return saved === "dark" || saved === "high-contrast" ? saved : "light";
+  });
+  const [language, setLanguage] = useState<"English" | "Marathi" | "Hindi">(() => {
+    if (typeof window === "undefined") return "English";
+    const saved = window.localStorage.getItem("kokan-pos-language");
+    return saved === "Marathi" || saved === "Hindi" ? saved : "English";
+  });
+  useEffect(() => {
+    document.documentElement.dataset.posTheme = themeMode;
+    document.documentElement.dataset.posLanguage = language;
+    try {
+      window.localStorage.setItem("kokan-pos-theme", themeMode);
+      window.localStorage.setItem("kokan-pos-language", language);
+    } catch {
+      // Theme and language preferences remain active for this tab.
+    }
+  }, [language, themeMode]);
   const [gridDensity, setGridDensity] = useState<"comfortable" | "compact">(() => {
     if (typeof window === "undefined") return "comfortable";
     try {
@@ -478,6 +501,10 @@ export function PosShell() {
   const [discountOpen, setDiscountOpen] = useState(false);
   const [paymentMode, setPaymentMode] = useState<PaymentMode | null>(null);
   const [cashGiven, setCashGiven] = useState("");
+  const [splitCash, setSplitCash] = useState("");
+  const [splitUpi, setSplitUpi] = useState("");
+  const [splitKhata, setSplitKhata] = useState("");
+  const [orderType, setOrderType] = useState<OrderType>("counter");
   const [saleSaving, setSaleSaving] = useState(false);
   const [successfulInvoice, setSuccessfulInvoice] = useState<Invoice | null>(null);
   const [invoiceActionBusy, setInvoiceActionBusy] = useState(false);
@@ -503,6 +530,19 @@ export function PosShell() {
   const [staffLoginError, setStaffLoginError] = useState("");
   const [staffLoginAttempts, setStaffLoginAttempts] = useState(0);
   const [staffLoginLockedUntil, setStaffLoginLockedUntil] = useState(0);
+  useEffect(() => {
+    if (!ready || !activeStoreId) return;
+    const key = `kokan-pos-active-staff:${activeStoreId}`;
+    if (!signedInStaff) {
+      const storedId = window.localStorage.getItem(key);
+      if (storedId) {
+        const restored = staff.find((member) => member.id === storedId && member.active);
+        if (restored) void Promise.resolve().then(() => setSignedInStaff(restored));
+      }
+    } else {
+      window.localStorage.setItem(key, signedInStaff.id);
+    }
+  }, [activeStoreId, ready, signedInStaff, staff]);
 
   const refreshAccount = useCallback(async () => {
     if (!supabase || !session) return;
@@ -586,6 +626,7 @@ export function PosShell() {
   const exitDemoMode = () => {
     setDemoModeOverride(false);
     window.localStorage.removeItem(demoModeStorageKey);
+    window.localStorage.removeItem(`kokan-pos-active-staff:${DEMO_STORE_ID}`);
     window.dispatchEvent(new Event(demoModeChangeEvent));
     setSignedInStaff(null);
     setAdminUnlocked(false);
@@ -744,13 +785,14 @@ export function PosShell() {
       setActiveView("pos");
       setStaffLoginName("");
       setStaffLoginPin("");
+      if (activeStoreId) window.localStorage.removeItem(`kokan-pos-active-staff:${activeStoreId}`);
       showToast(`Shift ended for ${signedInStaff.name}.`);
       return true;
     } catch (clockOutError) {
       showToast(clockOutError instanceof Error ? clockOutError.message : "Could not record clock-out. Please retry.", "error");
       return false;
     }
-  }, [signedInStaff, showToast]);
+  }, [activeStoreId, signedInStaff, showToast]);
 
   const switchDemoStaff = async (member: StaffMember) => {
     if (!demoMode) return;
@@ -995,6 +1037,29 @@ export function PosShell() {
     return Array.from(new Set([cartTotal, 50, 100, 200, 500]));
   }, [cartTotal]);
   const cartQuantity = cart.items.reduce((sum, line) => sum + line.quantity, 0);
+  useEffect(() => {
+    if (!("BroadcastChannel" in window)) return;
+    const channel = new BroadcastChannel("kokan-pos-customer-display");
+    channel.postMessage({
+      shopName: shop?.shopName ?? "Kokan POS",
+      upiId: shop?.upiId ?? "",
+      items: cart.items.map((line) => {
+        const product = products.find((item) => item.id === line.productId);
+        return {
+          name: line.customName ?? product?.name ?? "Custom item",
+          quantity: line.quantity,
+          unitPrice: line.unitPriceOverride ?? product?.sellingPrice ?? 0,
+          lineTotal: (line.unitPriceOverride ?? product?.sellingPrice ?? 0) * line.quantity,
+        };
+      }),
+      subtotal: cartSubtotal,
+      discount: cart.discount,
+      total: cartTotal,
+      orderType,
+      tokenNumber: cart.tokenNumber ?? null,
+    });
+    return () => channel.close();
+  }, [cart, cartSubtotal, cartTotal, orderType, products, shop]);
   const parkedCartSummaries = useMemo(
     () => parkedCarts.map((parked) => ({
       ...parked,
@@ -1263,6 +1328,24 @@ export function PosShell() {
       showToast("Add your UPI ID in Settings before taking UPI payments.", "error");
       return;
     }
+    if (paymentMode === "split") {
+      const cashAmount = Number(splitCash) || 0;
+      const upiAmount = Number(splitUpi) || 0;
+      const khataAmount = Number(splitKhata) || 0;
+      const tenderTotal = cashAmount + upiAmount + khataAmount;
+      if (Math.abs(tenderTotal - cartTotal) > 0.01) {
+        showToast("Split tenders must add up exactly to the sale total.", "error");
+        return;
+      }
+      if (khataAmount > 0 && !cart.customerId) {
+        showToast("Select a customer for the Khata portion.", "error");
+        return;
+      }
+      if (upiAmount > 0 && !shop?.upiId.trim()) {
+        showToast("Add your UPI ID in Settings before using a split UPI tender.", "error");
+        return;
+      }
+    }
 
     setSaleSaving(true);
     const createdAt = Date.now();
@@ -1312,9 +1395,18 @@ export function PosShell() {
       discount: Math.min(cart.discount, cartSubtotal),
       totalAmount: cartTotal,
       paymentMode,
+      paymentTenders: paymentMode === "split" ? ([
+        Number(splitCash) > 0 ? { mode: "cash", amount: Number(splitCash) } : null,
+        Number(splitUpi) > 0 ? { mode: "upi", amount: Number(splitUpi) } : null,
+        Number(splitKhata) > 0 ? { mode: "khata", amount: Number(splitKhata) } : null,
+      ].filter((tender): tender is PaymentTender => tender !== null)) : undefined,
+      orderType,
+      tokenNumber: orderType === "counter" ? null : cart.tokenNumber ?? null,
+      kotStatus: orderType === "counter" ? undefined : "pending",
       createdAt,
       synced: 0,
     };
+    const earnedPoints = Math.floor(cartTotal / 100);
     const clearedCart: ActiveCart = { id: ACTIVE_CART_ID, items: [], customerId: null, discount: 0, updatedAt: createdAt };
 
     try {
@@ -1338,17 +1430,46 @@ export function PosShell() {
             await enqueueMutation("UPSERT_PRODUCT", updatedProduct);
           }
 
+          if (customer && paymentMode !== "khata") {
+            const currentCustomer = await localDb.customers.get(customer.id);
+            if (currentCustomer) {
+              const updatedCustomer: Customer = {
+                ...currentCustomer,
+                loyaltyPoints: (currentCustomer.loyaltyPoints ?? 0) + earnedPoints,
+                updatedAt: createdAt,
+                synced: 0,
+              };
+              await localDb.customers.put(updatedCustomer);
+              await enqueueMutation("UPSERT_CUSTOMER", updatedCustomer);
+            }
+          }
           if (paymentMode === "khata" && customer) {
             const currentCustomer = await localDb.customers.get(customer.id);
             if (!currentCustomer) throw new Error("The selected customer is no longer available.");
             const updatedCustomer: Customer = {
               ...currentCustomer,
               currentBalance: currentCustomer.currentBalance + cartTotal,
+              loyaltyPoints: (currentCustomer.loyaltyPoints ?? 0) + earnedPoints,
               updatedAt: createdAt,
               synced: 0,
             };
             await localDb.customers.put(updatedCustomer);
             await enqueueMutation("UPSERT_CUSTOMER", updatedCustomer);
+          }
+          if (paymentMode === "split" && customer) {
+            const khataAmount = Number(splitKhata) || 0;
+            if (khataAmount > 0) {
+              const currentCustomer = await localDb.customers.get(customer.id);
+              if (!currentCustomer) throw new Error("The selected customer is no longer available.");
+              const updatedCustomer: Customer = {
+                ...currentCustomer,
+                currentBalance: currentCustomer.currentBalance + khataAmount,
+                updatedAt: createdAt,
+                synced: 0,
+              };
+              await localDb.customers.put(updatedCustomer);
+              await enqueueMutation("UPSERT_CUSTOMER", updatedCustomer);
+            }
           }
 
           await localDb.invoices.add(invoice);
@@ -1358,6 +1479,9 @@ export function PosShell() {
       );
       setCart(clearedCart);
       setPaymentMode(null);
+      setSplitCash("");
+      setSplitUpi("");
+      setSplitKhata("");
       setSuccessfulInvoice(invoice);
       showToast(`Sale complete · ${formatMoney(invoice.totalAmount)}`);
     } catch (saleError) {
@@ -2102,6 +2226,7 @@ export function PosShell() {
               <span>{syncLabel}</span>
             </div>
             <button className="top-icon-button" aria-label="Notifications" onClick={() => showToast("You’re all caught up.", "info")}><Bell size={18} /><span className="notification-dot" /></button>
+            {activeView === "pos" && <button type="button" className="top-icon-button" aria-label="Open customer display" title="Open dual-screen customer display" onClick={() => window.open("/customer-display", "_blank", "popup,width=1100,height=720")}><Monitor size={18} /></button>}
             {signedInShift && <span className="cashier-shift-sales" title={`Your shift: ${signedInShiftInvoices.length} tickets since ${formatDateTime(signedInShift.startedAt)}`}><span>MY SHIFT</span><strong>{formatMoney(signedInShiftSales)}</strong></span>}
             <button type="button" className="button button-secondary shift-end-button" onClick={() => void clockOutStaff()} title="Record clock-out and switch staff"><Clock3 size={15} /> End shift</button>
             {activeView === "pos" && invoices.length > 0 && <button type="button" className="button button-secondary recent-receipts-button" onClick={() => setRecentReceiptsOpen(true)} title="Find and reprint a recent receipt (F2)"><History size={15} /><span>Receipts</span><kbd>F2</kbd></button>}
@@ -2257,6 +2382,14 @@ export function PosShell() {
                 </div>
                 <label className="customer-select-label">CUSTOMER <span>OPTIONAL</span></label>
                 <div className="customer-select-wrap"><UserRound size={17} /><select value={cart.customerId ?? ""} onChange={(event) => { setSelectedCustomer(event.target.value); setCustomerHistoryOpen(false); }} aria-label="Choose a customer"><option value="">Walk-in customer</option>{customers.map((customer) => <option key={customer.id} value={customer.id}>{customer.name}{customer.currentBalance > 0 ? ` · ${formatMoney(customer.currentBalance)} due` : ""}</option>)}</select><ChevronDown size={15} /></div>
+                <div className="order-type-selector" aria-label="Order type">
+                  {(["counter", "takeaway", "dine-in"] as OrderType[]).map((type) => <button type="button" key={type} className={orderType === type ? "order-type-active" : ""} onClick={() => {
+                    setOrderType(type);
+                    const tokenNumber = type === "counter" ? null : (cart.tokenNumber ?? (invoices.filter((invoice) => invoice.createdAt >= startOfLocalDay(Date.now()) && invoice.orderType === type).length + 1));
+                    persistCart({ ...cart, orderType: type, tokenNumber });
+                  }}>{type === "dine-in" ? "Dine-in" : type === "takeaway" ? "Takeaway" : "Counter"}</button>)}
+                  {orderType !== "counter" && <strong>Token #{String(cart.tokenNumber ?? 1).padStart(2, "0")}</strong>}
+                </div>
                 {selectedCustomer && <div className="customer-balance-inline"><Wallet size={13} /><span>Khata balance</span><strong>{formatMoney(selectedCustomer.currentBalance)}</strong></div>}
                 <div className="customer-lookup">
                   <button className="customer-lookup-toggle" onClick={() => setCustomerPickerOpen((open) => !open)} aria-expanded={customerPickerOpen}><Search size={13} /> Find by name or phone <ChevronDown size={12} className={customerPickerOpen ? "customer-repeat-chevron-open" : ""} /></button>
@@ -2336,6 +2469,7 @@ export function PosShell() {
                       <button className="payment-method" onClick={() => beginPayment("cash")}><Banknote size={18} /><span>Cash</span></button>
                       <button className="payment-method" onClick={() => beginPayment("upi")}><QrCode size={18} /><span>UPI</span></button>
                       {flagEnabled("enable_khata") && <button className="payment-method" onClick={() => beginPayment("khata")}><Wallet size={18} /><span>Khata</span></button>}
+                      <button className="payment-method" onClick={() => beginPayment("split")}><CreditCard size={18} /><span>Split</span></button>
                     </div>
                     <div className="cart-footnote"><ShieldCheck size={14} /><span>Saved instantly on this device</span></div>
                   </div>
@@ -2431,6 +2565,10 @@ export function PosShell() {
               pendingCount={sync.pendingCount}
               simulateOffline={simulateOffline}
               onSimulateOfflineChange={setSimulateOffline}
+              themeMode={themeMode}
+              language={language}
+              onThemeModeChange={setThemeMode}
+              onLanguageChange={setLanguage}
               onSaveShop={saveShopProfile}
               onToggleFeature={toggleFeature}
               onAddStaff={() => setStaffModalOpen(true)}
@@ -2556,7 +2694,7 @@ export function PosShell() {
         <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && setPaymentMode(null)}>
           <section className="modal-card payment-modal" role="dialog" aria-modal="true" aria-labelledby="payment-title">
             <div className="modal-heading">
-              <div><span className="eyebrow">COMPLETE SALE · {getPaymentLabel(paymentMode).toUpperCase()}</span><h2 id="payment-title">{paymentMode === "upi" ? "Collect with UPI" : paymentMode === "khata" ? "Add to customer khata" : "Take cash payment"}</h2></div>
+              <div><span className="eyebrow">COMPLETE SALE · {getPaymentLabel(paymentMode).toUpperCase()}</span><h2 id="payment-title">{paymentMode === "upi" ? "Collect with UPI" : paymentMode === "khata" ? "Add to customer khata" : paymentMode === "split" ? "Split the tender" : "Take cash payment"}</h2></div>
               <button className="icon-button" onClick={() => setPaymentMode(null)} aria-label="Close payment"><X size={18} /></button>
             </div>
             <div className="payment-total-card"><span>AMOUNT TO COLLECT</span><strong>{formatMoney(cartTotal)}</strong><small>{cartQuantity} items · Ticket #{String(invoices.length + 1).padStart(4, "0")}</small></div>
@@ -2583,8 +2721,16 @@ export function PosShell() {
             {paymentMode === "khata" && (
               <div className="khata-confirmation"><div className="customer-avatar">{initials(selectedCustomer?.name ?? "?")}</div><div><span>CHARGE TO</span><strong>{selectedCustomer?.name ?? "Choose a customer"}</strong><small>Current balance {formatMoney(selectedCustomer?.currentBalance ?? 0)} · New balance {formatMoney((selectedCustomer?.currentBalance ?? 0) + cartTotal)}</small></div><Wallet size={19} /></div>
             )}
-            <button className="button button-primary button-full payment-confirm-button" onClick={() => void finishSale()} disabled={saleSaving || (paymentMode === "upi" && !shop?.upiId.trim()) || (paymentMode === "khata" && !selectedCustomer) || (paymentMode === "cash" && (Number(cashGiven) || 0) < cartTotal)}>
-              {saleSaving ? <><span className="button-spinner" /> Saving sale on this device…</> : <><CheckCircle2 size={17} /> {paymentMode === "khata" ? "Charge customer" : paymentMode === "upi" ? "Payment received · Complete sale" : "Complete cash sale"}</>}
+            {paymentMode === "split" && (
+              <div className="split-tender-entry">
+                <label className="form-label">CASH<input className="form-input" type="number" min="0" step="0.01" value={splitCash} onChange={(event) => setSplitCash(event.target.value)} placeholder="0.00" /></label>
+                <label className="form-label">UPI<input className="form-input" type="number" min="0" step="0.01" value={splitUpi} onChange={(event) => setSplitUpi(event.target.value)} placeholder="0.00" /></label>
+                <label className="form-label">KHATA<input className="form-input" type="number" min="0" step="0.01" value={splitKhata} onChange={(event) => setSplitKhata(event.target.value)} disabled={!selectedCustomer} placeholder={selectedCustomer ? "0.00" : "Select customer"} /></label>
+                <div className="split-tender-total"><span>Allocated</span><strong>{formatMoney((Number(splitCash) || 0) + (Number(splitUpi) || 0) + (Number(splitKhata) || 0))}</strong><small>{formatMoney(Math.max(0, cartTotal - ((Number(splitCash) || 0) + (Number(splitUpi) || 0) + (Number(splitKhata) || 0))))} remaining</small></div>
+              </div>
+            )}
+            <button className="button button-primary button-full payment-confirm-button" onClick={() => void finishSale()} disabled={saleSaving || (paymentMode === "upi" && !shop?.upiId.trim()) || (paymentMode === "khata" && !selectedCustomer) || (paymentMode === "cash" && (Number(cashGiven) || 0) < cartTotal) || (paymentMode === "split" && Math.abs(((Number(splitCash) || 0) + (Number(splitUpi) || 0) + (Number(splitKhata) || 0)) - cartTotal) > 0.01)}>
+              {saleSaving ? <><span className="button-spinner" /> Saving sale on this device…</> : <><CheckCircle2 size={17} /> {paymentMode === "khata" ? "Charge customer" : paymentMode === "upi" ? "Payment received · Complete sale" : paymentMode === "split" ? "Complete split-tender sale" : "Complete cash sale"}</>}
             </button>
             <p className="offline-payment-note"><ShieldCheck size={13} /> {demoMode ? "Demo sales stay on this device and never sync." : "Sale is recorded locally first. Sync happens in the background."}</p>
           </section>
@@ -3270,6 +3416,10 @@ function SettingsView({
   pendingCount,
   simulateOffline,
   onSimulateOfflineChange,
+  themeMode,
+  language,
+  onThemeModeChange,
+  onLanguageChange,
   onSaveShop,
   onToggleFeature,
   onAddStaff,
@@ -3288,6 +3438,10 @@ function SettingsView({
   pendingCount: number;
   simulateOffline: boolean;
   onSimulateOfflineChange: (enabled: boolean) => void;
+  themeMode: "light" | "dark" | "high-contrast";
+  language: "English" | "Marathi" | "Hindi";
+  onThemeModeChange: (mode: "light" | "dark" | "high-contrast") => void;
+  onLanguageChange: (language: "English" | "Marathi" | "Hindi") => void;
   onSaveShop: (profile: Omit<ShopProfile, "id" | "updatedAt">) => void;
   onToggleFeature: (flag: FeatureFlag) => void;
   onAddStaff: () => void;
@@ -3299,6 +3453,7 @@ function SettingsView({
   const [outboxOpen, setOutboxOpen] = useState(false);
   const [outboxCount, setOutboxCount] = useState(pendingCount);
   const [outboxCountError, setOutboxCountError] = useState<string | null>(null);
+  const [backupBusy, setBackupBusy] = useState(false);
   useEffect(() => {
     const subscription = liveQuery(() => localDb.outbox_queue.count()).subscribe({
       next: (count) => {
@@ -3309,6 +3464,99 @@ function SettingsView({
     });
     return () => subscription.unsubscribe();
   }, []);
+  const downloadEncryptedBackup = async () => {
+    const password = window.prompt("Create a backup password (8 characters or more)");
+    if (!password || password.length < 8) {
+      if (password !== null) window.alert("Use at least 8 characters for the backup password.");
+      return;
+    }
+    setBackupBusy(true);
+    try {
+      const snapshot = {
+        version: 1,
+        createdAt: Date.now(),
+        shop: await localDb.shop_profile.toArray(),
+        products: await localDb.products.toArray(),
+        customers: await localDb.customers.toArray(),
+        invoices: await localDb.invoices.toArray(),
+        operations: await localDb.operations.toArray(),
+        staff: await localDb.staff.toArray(),
+        shifts: await localDb.staff_shifts.toArray(),
+        flags: await localDb.feature_flags.toArray(),
+        parkedCarts: await localDb.parked_carts.toArray(),
+        activeCart: await localDb.active_cart.toArray(),
+      };
+      const encoder = new TextEncoder();
+      const salt = crypto.getRandomValues(new Uint8Array(16));
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const keyMaterial = await crypto.subtle.importKey("raw", encoder.encode(password), "PBKDF2", false, ["deriveKey"]);
+      const key = await crypto.subtle.deriveKey({ name: "PBKDF2", hash: "SHA-256", salt, iterations: 120000 }, keyMaterial, { name: "AES-GCM", length: 256 }, false, ["encrypt"]);
+      const cipher = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, encoder.encode(JSON.stringify(snapshot)));
+      const envelope = { format: "kokan-pos-encrypted-backup", version: 1, salt: Array.from(salt), iv: Array.from(iv), cipher: Array.from(new Uint8Array(cipher)) };
+      const url = URL.createObjectURL(new Blob([JSON.stringify(envelope)], { type: "application/json" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `kokan-pos-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (backupError) {
+      window.alert(backupError instanceof Error ? backupError.message : "The backup could not be created.");
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+  const restoreEncryptedBackup = async (file: File) => {
+    if (!window.confirm("Restore this backup? Existing local records will be overwritten.")) return;
+    const password = window.prompt("Enter the backup password");
+    if (!password) return;
+    setBackupBusy(true);
+    try {
+      const envelope = JSON.parse(await file.text()) as { format?: string; salt?: number[]; iv?: number[]; cipher?: number[] };
+      if (envelope.format !== "kokan-pos-encrypted-backup" || !envelope.salt || !envelope.iv || !envelope.cipher) throw new Error("This is not a supported Kokan POS encrypted backup.");
+      const encoder = new TextEncoder();
+      const salt = new Uint8Array(envelope.salt);
+      const iv = new Uint8Array(envelope.iv);
+      const keyMaterial = await crypto.subtle.importKey("raw", encoder.encode(password), "PBKDF2", false, ["deriveKey"]);
+      const key = await crypto.subtle.deriveKey({ name: "PBKDF2", hash: "SHA-256", salt, iterations: 120000 }, keyMaterial, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
+      const clear = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, new Uint8Array(envelope.cipher));
+      const snapshot = JSON.parse(new TextDecoder().decode(clear)) as {
+        shop: ShopProfile[]; products: Product[]; customers: Customer[]; invoices: Invoice[];
+        operations: OperationsRecord[]; staff: StaffMember[]; shifts: StaffShift[]; flags: FeatureFlag[];
+        parkedCarts: ParkedCart[]; activeCart: ActiveCart[];
+      };
+      await localDb.transaction("rw", [
+        localDb.shop_profile, localDb.products, localDb.customers, localDb.invoices, localDb.operations,
+        localDb.staff, localDb.staff_shifts, localDb.feature_flags, localDb.parked_carts, localDb.active_cart,
+      ], async () => {
+        await localDb.shop_profile.clear();
+        await localDb.products.clear();
+        await localDb.customers.clear();
+        await localDb.invoices.clear();
+        await localDb.operations.clear();
+        await localDb.staff.clear();
+        await localDb.staff_shifts.clear();
+        await localDb.feature_flags.clear();
+        await localDb.parked_carts.clear();
+        await localDb.active_cart.clear();
+        await localDb.shop_profile.bulkPut(snapshot.shop);
+        await localDb.products.bulkPut(snapshot.products);
+        await localDb.customers.bulkPut(snapshot.customers);
+        await localDb.invoices.bulkPut(snapshot.invoices);
+        await localDb.operations.bulkPut(snapshot.operations);
+        await localDb.staff.bulkPut(snapshot.staff);
+        await localDb.staff_shifts.bulkPut(snapshot.shifts);
+        await localDb.feature_flags.bulkPut(snapshot.flags);
+        await localDb.parked_carts.bulkPut(snapshot.parkedCarts);
+        await localDb.active_cart.bulkPut(snapshot.activeCart);
+      });
+      window.alert("Encrypted backup restored. Reloading now.");
+      window.location.reload();
+    } catch (restoreError) {
+      window.alert(restoreError instanceof Error ? restoreError.message : "The backup could not be restored.");
+    } finally {
+      setBackupBusy(false);
+    }
+  };
   return (
     <section className="admin-page settings-page">
       <div className="settings-welcome"><div className="settings-welcome-icon"><Sparkles size={21} /></div><div><span className="section-eyebrow">YOUR LITTLE CORNER OF THE WORLD</span><h2>Set up just the way you like it.</h2><p>Everything saves locally first, so the shop keeps moving when the internet doesn’t.</p></div><div className="settings-cloud-art"><span>✳</span><span>✿</span><span>☼</span></div></div>
@@ -3337,6 +3585,17 @@ function SettingsView({
             <p className="device-note"><CircleHelp size={13} /> Browser Bluetooth requires a secure connection and a supported printer.</p>
           </section>
           <section className="offline-ready-card"><div className="offline-ready-icon"><WifiOff size={18} /></div><div><strong>Offline-ready by design</strong><span>Catalog, checkout and cart are stored in this browser.</span><small>{syncError ?? `${syncLabel}${pendingCount > 0 ? ` · ${pendingCount} change${pendingCount === 1 ? "" : "s"} waiting` : ""}`}</small></div><CheckCircle2 size={17} className="offline-ready-check" /></section>
+          <section className="data-card settings-card">
+            <div className="settings-card-heading"><div className="settings-card-icon settings-icon-purple"><SlidersHorizontal size={18} /></div><div><h3>Display & language</h3><p>Choose a counter theme and interface language.</p></div></div>
+            <div className="form-two-columns">
+              <label className="form-label">THEME<select className="form-input" value={themeMode} onChange={(event) => onThemeModeChange(event.target.value as "light" | "dark" | "high-contrast")}><option value="light">Standard light</option><option value="dark">Dark mode</option><option value="high-contrast">High contrast</option></select></label>
+              <label className="form-label">LANGUAGE<select className="form-input" value={language} onChange={(event) => onLanguageChange(event.target.value as "English" | "Marathi" | "Hindi")}><option>English</option><option>Marathi</option><option>Hindi</option></select></label>
+            </div>
+          </section>
+          <section className="data-card settings-card">
+            <div className="settings-card-heading"><div className="settings-card-icon settings-icon-green"><ShieldCheck size={18} /></div><div><h3>Encrypted backup & restore</h3><p>Protect a full local snapshot with a password.</p></div></div>
+            <div className="backup-actions"><button className="button button-secondary" type="button" onClick={() => void downloadEncryptedBackup()} disabled={backupBusy}><Download size={15} /> {backupBusy ? "Working…" : "Download backup"}</button><label className="button button-secondary"><Upload size={15} /> Restore backup<input type="file" accept=".json,application/json" onChange={(event) => { const file = event.target.files?.[0]; if (file) void restoreEncryptedBackup(file); event.target.value = ""; }} disabled={backupBusy} /></label></div>
+          </section>
           <section className="data-card settings-card outbox-settings-card">
             <div className="settings-card-heading"><div className="settings-card-icon settings-icon-purple"><WifiOff size={18} /></div><div><h3>Offline & sync</h3><p>Inspect queued changes and test recovery behavior on this device.</p></div></div>
             <div className="outbox-settings-actions"><button className="button button-secondary" type="button" onClick={() => setOutboxOpen(true)}><ClipboardList size={15} /> View sync queue <span className="outbox-count">{outboxCountError ? "!" : outboxCount}</span></button><button className={`toggle-switch ${simulateOffline ? "toggle-switch-on" : ""}`} type="button" role="switch" aria-checked={simulateOffline} aria-label="Simulate offline" onClick={() => onSimulateOfflineChange(!simulateOffline)}><span /></button></div>

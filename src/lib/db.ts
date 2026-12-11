@@ -4,8 +4,13 @@ export const CURRENT_SHOP_ID = "current_shop";
 export const ACTIVE_CART_ID = "current_cart";
 export const DEMO_STORE_ID = "demo";
 
-export type PaymentMode = "cash" | "upi" | "khata";
+export type PaymentMode = "cash" | "upi" | "khata" | "split";
 export type StaffRole = "owner" | "admin" | "cashier";
+export type OrderType = "counter" | "takeaway" | "dine-in";
+export interface PaymentTender {
+  mode: "cash" | "upi" | "khata";
+  amount: number;
+}
 export type SyncActionType =
   | "UPSERT_SHOP_PROFILE"
   | "UPSERT_PRODUCT"
@@ -52,6 +57,8 @@ export interface Product {
   sellingPrice: number;
   costPrice: number;
   stockQty: number;
+  expiryDate?: string | null;
+  loyaltyPoints?: number;
   updatedAt: number;
   synced: 0 | 1;
 }
@@ -61,6 +68,8 @@ export interface Customer {
   name: string;
   phone: string;
   currentBalance: number;
+  loyaltyPoints?: number;
+  stampCount?: number;
   updatedAt: number;
   synced: 0 | 1;
 }
@@ -88,6 +97,10 @@ export interface Invoice {
   discount: number;
   totalAmount: number;
   paymentMode: PaymentMode;
+  paymentTenders?: PaymentTender[];
+  orderType?: OrderType;
+  tokenNumber?: number | null;
+  kotStatus?: "pending" | "preparing" | "ready";
   createdAt: number;
   synced: 0 | 1;
 }
@@ -147,6 +160,8 @@ export interface ActiveCart {
   items: CartLine[];
   customerId: string | null;
   discount: number;
+  orderType?: OrderType;
+  tokenNumber?: number | null;
   updatedAt: number;
 }
 

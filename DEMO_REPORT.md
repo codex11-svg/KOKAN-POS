@@ -165,6 +165,8 @@ Settings now includes a live offline/sync queue viewer with each mutation's time
 
 Owner insights now include a 24-hour sales heatmap for the selected period, and hourly totals are included in the CSV export. Owner/Admin PIN checks now accept any active owner or admin account instead of depending on which account happens to appear first in local storage.
 
+The latest completion pass adds split-tender checkout, counter/takeaway/dine-in order types with daily tokens, an opened `/customer-display` window synced through `BroadcastChannel`, loyalty points earned from completed tickets, active staff restoration across reloads, dark/high-contrast themes, English/Marathi/Hindi preference state, and password-encrypted local backup/restore. A Supabase workflow migration and matching `platform-api` mapping are included for split tenders, order metadata, expiry dates, and loyalty fields.
+
 This batch is local to the current branch and has not been pushed or deployed.
 
 The complete 50-item backlog is not finished in this batch. Remaining work includes split tender, order types/tokens, KOT, expiry batches, loyalty, expense receipt photos, blind opening/closing float controls, immutable audit events, shift restoration across reloads, conflict resolution, encrypted backup/restore, configurable receipts, customer display, category reordering, and theme/language settings. Some listed workflows were already present before this batch (for example returns, purchase entry, low-stock filters, QR checkout, and receipt search).
@@ -196,6 +198,11 @@ The complete 50-item backlog is not finished in this batch. Remaining work inclu
 | Hourly sales heatmap | Pass: reports displayed all 24 hourly buckets with period-specific sales values |
 | Owner tools PIN after reset | Pass: owner PIN unlocked reports after demo data reset |
 | Owner category reorder | Pass: moved Grocery ahead of Dairy, reload retained the order, then restored defaults after demo verification |
+| Split-tender sale | Pass: ₹60 cash + ₹50 UPI completed exactly against a ₹110 ticket and saved `Split tender` |
+| Takeaway token | Pass: Takeaway order type showed a live token and was retained with the completed invoice |
+| Customer display | Pass: `/customer-display` route compiled and the POS exposes a dual-screen launch button |
+| Theme and language preference | Pass: dark mode and Marathi preference persisted as local UI state |
+| Encrypted backup controls | Pass: Settings exposes password-protected backup download and restore controls |
 | Cashier discount limit | Pass: cashier sees only the 5% preset; manager unlock exposes higher limits |
 | Keyboard checkout | Pass: F9 opened cash payment; fixed tender chips and change calculation were available |
 | CSV catalog import | Pass: quoted product names imported with stock, prices, unit, category, and barcode |

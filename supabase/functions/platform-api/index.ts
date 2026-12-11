@@ -267,6 +267,8 @@ async function syncMutation(supabase: SupabaseClient, storeId: string, mutation:
         selling_price: numeric(payload.sellingPrice),
         cost_price: numeric(payload.costPrice),
         stock_qty: numeric(payload.stockQty),
+        expiry_date: text(payload.expiryDate) || null,
+        loyalty_points: typeof payload.loyaltyPoints === "number" ? payload.loyaltyPoints : 0,
         updated_at: updatedAt,
       });
     }
@@ -285,6 +287,8 @@ async function syncMutation(supabase: SupabaseClient, storeId: string, mutation:
         name: text(payload.name, "Customer"),
         phone: text(payload.phone),
         current_balance: numeric(payload.currentBalance),
+        loyalty_points: typeof payload.loyaltyPoints === "number" ? payload.loyaltyPoints : 0,
+        stamp_count: typeof payload.stampCount === "number" ? payload.stampCount : 0,
         updated_at: updatedAt,
       });
     }
@@ -293,6 +297,10 @@ async function syncMutation(supabase: SupabaseClient, storeId: string, mutation:
       if (!id) throw new Error("Invoice id is required.");
       await assertStoreOwnership(supabase, "invoices", id, storeId);
       const items = Array.isArray(payload.items) ? payload.items : [];
+      const paymentTenders = Array.isArray(payload.paymentTenders) ? payload.paymentTenders : [];
+      const orderType = text(payload.orderType);
+      const tokenNumber = typeof payload.tokenNumber === "number" ? payload.tokenNumber : null;
+      const kotStatus = text(payload.kotStatus);
       return supabase.from("invoices").upsert({
         id,
         store_id: storeId,
@@ -304,6 +312,10 @@ async function syncMutation(supabase: SupabaseClient, storeId: string, mutation:
         discount: numeric(payload.discount),
         total_amount: numeric(payload.totalAmount),
         payment_mode: text(payload.paymentMode, "cash"),
+        payment_tenders: paymentTenders,
+        order_type: orderType || null,
+        token_number: tokenNumber,
+        kot_status: kotStatus || null,
         created_at: timestamp(payload.createdAt, mutation.timestamp),
       }, { onConflict: "id", ignoreDuplicates: true });
     }
@@ -405,6 +417,7 @@ async function storeSnapshot(supabase: SupabaseClient, storeId: string) {
     products: (products.data ?? []).map((item: Record<string, unknown>) => ({
       id: item.id, name: item.name, barcode: item.barcode, category: item.category, unit: item.unit,
       sellingPrice: item.selling_price, costPrice: item.cost_price, stockQty: item.stock_qty,
+      expiryDate: item.expiry_date ?? null, loyaltyPoints: item.loyalty_points ?? 0,
       updatedAt: new Date(item.updated_at).getTime(), synced: 1,
     })),
     shifts: (shifts.data ?? []).map((item: Record<string, unknown>) => ({
@@ -426,12 +439,16 @@ async function storeSnapshot(supabase: SupabaseClient, storeId: string) {
     })),
     customers: (customers.data ?? []).map((item: Record<string, unknown>) => ({
       id: item.id, name: item.name, phone: item.phone, currentBalance: item.current_balance,
+      loyaltyPoints: item.loyalty_points ?? 0, stampCount: item.stamp_count ?? 0,
       updatedAt: new Date(item.updated_at).getTime(), synced: 1,
     })),
     invoices: (invoices.data ?? []).map((item: Record<string, unknown>) => ({
       id: item.id, customerId: item.customer_id, customerName: item.customer_name, customerPhone: item.customer_phone, items: item.items_json,
       subtotal: item.subtotal, discount: item.discount, totalAmount: item.total_amount,
-      paymentMode: item.payment_mode, createdAt: new Date(item.created_at).getTime(), synced: 1,
+      paymentMode: item.payment_mode, paymentTenders: item.payment_tenders ?? [],
+      orderType: item.order_type ?? "counter", tokenNumber: item.token_number,
+      kotStatus: item.kot_status ?? undefined,
+      createdAt: new Date(item.created_at).getTime(), synced: 1,
     })),
     flags: (flags.data ?? []).map((item: Record<string, unknown>) => ({
       id: item.id, key: item.key, label: item.label, description: item.description,

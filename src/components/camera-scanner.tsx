@@ -10,14 +10,24 @@ type BarcodeDetectorLike = {
 type BarcodeDetectorConstructor = new (options?: { formats?: string[] }) => BarcodeDetectorLike;
 
 interface CameraScannerProps {
+  continuous: boolean;
+  onContinuousChange: (continuous: boolean) => void;
   onDetected: (value: string) => void;
   onClose: () => void;
 }
 
-export function CameraScanner({ onDetected, onClose }: CameraScannerProps) {
+export function CameraScanner({ continuous, onContinuousChange, onDetected, onClose }: CameraScannerProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [message, setMessage] = useState("Starting your camera…");
   const [cameraError, setCameraError] = useState<string | null>(null);
+  const lastDetected = useRef<{ value: string; at: number } | null>(null);
+  const continuousRef = useRef(continuous);
+  const onDetectedRef = useRef(onDetected);
+
+  useEffect(() => {
+    continuousRef.current = continuous;
+    onDetectedRef.current = onDetected;
+  }, [continuous, onDetected]);
 
   useEffect(() => {
     let active = true;
@@ -54,8 +64,18 @@ export function CameraScanner({ onDetected, onClose }: CameraScannerProps) {
               const codes = await detector.detect(videoRef.current);
               const value = codes.find((code) => code.rawValue.trim())?.rawValue;
               if (value) {
-                onDetected(value.trim());
-                return;
+                const normalizedValue = value.trim();
+                const now = Date.now();
+                const keepScanning = continuousRef.current;
+                const previous = lastDetected.current;
+                const shouldHandle = !keepScanning || previous?.value !== normalizedValue || (previous !== null && now - previous.at > 1800);
+                if (shouldHandle) {
+                  lastDetected.current = { value: normalizedValue, at: now };
+                  if (navigator.vibrate) navigator.vibrate(70);
+                  onDetectedRef.current(normalizedValue);
+                  if (keepScanning) setMessage(`Scanned ${normalizedValue} · scan the next item`);
+                }
+                if (!keepScanning) return;
               }
             }
           } catch {
@@ -75,7 +95,7 @@ export function CameraScanner({ onDetected, onClose }: CameraScannerProps) {
       window.cancelAnimationFrame(frame);
       stream?.getTracks().forEach((track) => track.stop());
     };
-  }, [onDetected]);
+  }, []);
 
   return (
     <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
@@ -101,6 +121,7 @@ export function CameraScanner({ onDetected, onClose }: CameraScannerProps) {
             </>
           )}
         </div>
+        {!cameraError && <label className="scanner-continuous-toggle"><input type="checkbox" checked={continuous} onChange={(event) => onContinuousChange(event.target.checked)} /> Keep scanning after each barcode</label>}
         <p className="scanner-footnote">Your camera stays on this device. No video is uploaded.</p>
       </section>
     </div>

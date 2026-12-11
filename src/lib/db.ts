@@ -74,6 +74,8 @@ export interface InvoiceItem {
   unitPrice: number;
   unitCost: number;
   lineTotal: number;
+  note?: string;
+  custom?: boolean;
 }
 
 export interface Invoice {
@@ -133,6 +135,11 @@ export interface StaffShift {
 export interface CartLine {
   productId: string;
   quantity: number;
+  unitPriceOverride?: number;
+  customName?: string;
+  customUnit?: string;
+  customCategory?: string;
+  note?: string;
 }
 
 export interface ActiveCart {
@@ -301,6 +308,7 @@ const seedProducts: Omit<Product, "id" | "updatedAt" | "synced">[] = [
   { name: "Mineral water · 1 L", barcode: "8906017290016", category: "Beverages", unit: "bottle", sellingPrice: 20, costPrice: 9, stockQty: 34 },
   { name: "Soft bread loaf · 400 g", barcode: "8906009822317", category: "Bakery", unit: "loaf", sellingPrice: 42, costPrice: 30, stockQty: 9 },
   { name: "Coconut oil · 500 ml", barcode: "8901262150410", category: "Grocery", unit: "bottle", sellingPrice: 165, costPrice: 124, stockQty: 7 },
+  { name: "Loose onions · 1 kg", barcode: null, category: "Grocery", unit: "kg", sellingPrice: 45, costPrice: 28, stockQty: 12 },
 ];
 
 const seedCustomers: Omit<Customer, "id" | "updatedAt" | "synced">[] = [
@@ -355,7 +363,7 @@ async function initializeLocalDatabaseForStore(
           upiId: initialShop?.upiId ?? (isDemoStore ? "kokandemo@upi" : ""),
           updatedAt: now,
         };
-        await localDb.shop_profile.add(profile);
+        await localDb.shop_profile.put(profile);
         await enqueueMutation("UPSERT_SHOP_PROFILE", profile);
       }
 
@@ -366,7 +374,7 @@ async function initializeLocalDatabaseForStore(
           updatedAt: now,
           synced: 0,
         }));
-        await localDb.products.bulkAdd(seededProducts);
+        await localDb.products.bulkPut(seededProducts);
         for (const product of seededProducts) await enqueueMutation("UPSERT_PRODUCT", product);
       }
 
@@ -377,13 +385,13 @@ async function initializeLocalDatabaseForStore(
           updatedAt: now,
           synced: 0,
         }));
-        await localDb.customers.bulkAdd(seededCustomers);
+        await localDb.customers.bulkPut(seededCustomers);
         for (const customer of seededCustomers) await enqueueMutation("UPSERT_CUSTOMER", customer);
       }
 
       if ((await localDb.feature_flags.count()) === 0) {
         const seededFlags: FeatureFlag[] = seedFlags.map((flag) => ({ ...flag, updatedAt: now, synced: 0 }));
-        await localDb.feature_flags.bulkAdd(seededFlags);
+        await localDb.feature_flags.bulkPut(seededFlags);
         for (const flag of seededFlags) await enqueueMutation("UPSERT_FEATURE_FLAG", flag);
       }
 
@@ -397,7 +405,7 @@ async function initializeLocalDatabaseForStore(
           updatedAt: now,
           synced: 0,
         };
-        await localDb.staff.add(owner);
+        await localDb.staff.put(owner);
         await enqueueMutation("UPSERT_STAFF", owner);
       } else {
         const owner = await localDb.staff.where("role").equals("owner").filter((member) => member.active).first();
@@ -415,7 +423,7 @@ async function initializeLocalDatabaseForStore(
       }
 
       if (!(await localDb.active_cart.get(ACTIVE_CART_ID))) {
-        await localDb.active_cart.add({ id: ACTIVE_CART_ID, items: [], customerId: null, discount: 0, updatedAt: now });
+        await localDb.active_cart.put({ id: ACTIVE_CART_ID, items: [], customerId: null, discount: 0, updatedAt: now });
       }
     },
   );
@@ -432,7 +440,7 @@ async function initializeDemoHistory(): Promise<void> {
     { id: "demo-admin-meera", name: "Meera Kulkarni", role: "admin", active: true, pinHash: await hashPin("2345"), hourlyRate: 120, updatedAt: now, synced: 0 },
   ];
   for (const member of team) {
-    if (!(await localDb.staff.get(member.id))) await localDb.staff.add(member);
+    if (!(await localDb.staff.get(member.id))) await localDb.staff.put(member);
   }
 
   if (products.length === 0 || customers.length === 0 || (await localDb.invoices.count()) > 0) return;
@@ -562,8 +570,8 @@ async function initializeDemoHistory(): Promise<void> {
     synced: 1,
   }));
   await localDb.transaction("rw", [localDb.invoices, localDb.operations, localDb.staff_shifts], async () => {
-    await localDb.invoices.bulkAdd(invoices);
-    await localDb.operations.bulkAdd(operations);
-    await localDb.staff_shifts.bulkAdd(shifts);
+    await localDb.invoices.bulkPut(invoices);
+    await localDb.operations.bulkPut(operations);
+    await localDb.staff_shifts.bulkPut(shifts);
   });
 }

@@ -153,13 +153,29 @@ The owner-only **Growth workflows** workspace contains 50 guided routines. Each 
 49. Set hourly rates and estimate gross pay.
 50. Export attendance data.
 
+## Checkout improvements in this branch
+
+This feature batch adds distinct name-based product icons, whole-card add behavior, visible price/unit/stock, in-cart quantity badges with tile-level decrement, category counts, owner-controlled category reordering persisted per store, a favorites/top-sellers row, and a persisted compact-grid toggle. Search recognizes common Marathi/Hindi aliases, and a no-result quick-create path opens the product editor with the search term prefilled behind the owner PIN.
+
+Measured products open a quantity sheet with common weights; custom one-off items can be entered with a name, price, quantity, and unit without changing catalog stock. Cart lines support item notes/modifiers. Checkout also has inline customer creation and balance display, a demo-only staff switcher that requires the next employee's PIN, cashier discounts capped at 5% until owner tools are unlocked, and F9/Cmd+Enter payment shortcuts. The camera scanner can remain open for continuous scans and uses device vibration where supported. Demo fixture writes now use idempotent IndexedDB `put`/`bulkPut` operations.
+
+Inventory now accepts validated CSV imports, updates matching products by barcode, and provides an import template. Customer checkout creation selects the new customer immediately; customers with a balance and valid phone number have a prefilled WhatsApp reminder link. Staff check-in disables browser password autofill for the PIN and includes an on-screen keypad.
+
+Settings now includes a live offline/sync queue viewer with each mutation's timestamp, payload size, and retry state. Its device-local simulation switch pauses app sync for a connected store without modifying the browser's actual network state; demo records remain explicitly local-only.
+
+Owner insights now include a 24-hour sales heatmap for the selected period, and hourly totals are included in the CSV export. Owner/Admin PIN checks now accept any active owner or admin account instead of depending on which account happens to appear first in local storage.
+
+This batch is local to the current branch and has not been pushed or deployed.
+
+The complete 50-item backlog is not finished in this batch. Remaining work includes split tender, order types/tokens, KOT, expiry batches, loyalty, expense receipt photos, blind opening/closing float controls, immutable audit events, shift restoration across reloads, conflict resolution, encrypted backup/restore, configurable receipts, customer display, category reordering, and theme/language settings. Some listed workflows were already present before this batch (for example returns, purchase entry, low-stock filters, QR checkout, and receipt search).
+
 ## Demo test results
 
 | Check | Result |
 | --- | --- |
 | Enter demo without cloud sign-in | Pass |
 | Reload restores demo mode and returns to demo staff sign-in | Pass |
-| Seeded data after reset | Pass: 12 products, 4 customers, 50 invoices, 12 operations, 3 staff, 3 shifts |
+| Seeded data after reset | Pass: 13 products, 4 customers, 50 invoices, 12 operations, 3 staff, 3 shifts |
 | Owner sign-in and app area smoke checks | Pass: checkout, admin, inventory, customers, reports, operations, team, settings |
 | Cash sale with browser offline | Pass: receipt saved locally; milk stock changed from 24 to 23 |
 | Offline status indicator | Pass: “Offline demo · local only”; returns to demo-local status online |
@@ -168,10 +184,29 @@ The owner-only **Growth workflows** workspace contains 50 guided routines. Each 
 | Workflow completion across reload | Pass: progress persists per store and cadence; reopening a workflow clears its current-cycle completion |
 | Demo reset with workflow progress | Pass: reset removes demo workflow progress and reseeds the isolated demo database |
 | Main owner dashboard integration | Pass: live stock, khata, sales, and connection checks deep-link into the corresponding POS workspaces |
+| Marathi alias search | Pass: `kanda` returns loose onions without unrelated alias matches |
+| Measured quantity | Pass: 250 g adds as 0.25 kg; local sale reduced loose-onion stock by 0.25 kg |
+| Custom item and line note | Pass: quantity, price, and note appeared on the ticket; cash sale saved locally without changing catalog stock for the custom line |
+| Quick-add customer | Pass: customer was added from checkout and became available in the customer selector |
+| Quick-create product | Pass: owner PIN was required and the searched product name was prefilled in the editor |
+| Demo role switch | Pass: owner shift ended, cashier PIN was required, and Ravi signed in with cashier permissions |
+| Staff PIN keypad and autofill | Pass: all 10 digit buttons were visible, keypad entry filled the PIN, and the PIN input used `autocomplete="off"` |
+| Offline/sync queue viewer | Pass: live queue listed 26 demo mutations with timestamp, UTF-8 payload sizes, and explicit local-only status |
+| Simulate offline control | Pass: status changed to offline without altering the browser network; demo remained local-only |
+| Hourly sales heatmap | Pass: reports displayed all 24 hourly buckets with period-specific sales values |
+| Owner tools PIN after reset | Pass: owner PIN unlocked reports after demo data reset |
+| Owner category reorder | Pass: moved Grocery ahead of Dairy, reload retained the order, then restored defaults after demo verification |
+| Cashier discount limit | Pass: cashier sees only the 5% preset; manager unlock exposes higher limits |
+| Keyboard checkout | Pass: F9 opened cash payment; fixed tender chips and change calculation were available |
+| CSV catalog import | Pass: quoted product names imported with stock, prices, unit, category, and barcode |
+| Khata reminders | Pass: due customers with phone numbers receive prefilled WhatsApp links |
+| Reset after browser tests | Pass: confirmation restored the isolated demo and returned to staff check-in without a seeding error |
+| Continuous camera scan | Not device-tested: requires camera permission and a browser with BarcodeDetector support |
 | Cloud sync in demo mode | Disabled by design |
 | `npm run typecheck` | Pass |
 | `npm run lint` | Pass |
 | `npm run build` | Pass |
+| `git diff --check` | Pass |
 | Production build smoke test | Pass: homepage returned HTTP 200; `/api/health` returned `{"ok":true}` |
 | Vercel production deployment | Pass: live from `main` at commit `0d8acf8`; homepage and `/api/health` returned HTTP 200 |
 

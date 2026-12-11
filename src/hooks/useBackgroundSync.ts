@@ -127,13 +127,13 @@ async function markLocalRecordSynced(mutation: OutboxMutation, db: typeof localD
   }
 }
 
-export function useBackgroundSync(enabled: boolean, storeId: string | null): BackgroundSyncState {
+export function useBackgroundSync(enabled: boolean, storeId: string | null, simulateOffline = false): BackgroundSyncState {
   const [state, setState] = useState<BackgroundSyncState>(initialState);
   const syncingRef = useRef(false);
 
   useEffect(() => {
     if (!enabled) {
-      const updateConnection = () => setState((current) => ({ ...current, isOnline: navigator.onLine }));
+      const updateConnection = () => setState((current) => ({ ...current, isOnline: navigator.onLine && !simulateOffline }));
       updateConnection();
       window.addEventListener("online", updateConnection);
       window.addEventListener("offline", updateConnection);
@@ -148,7 +148,7 @@ export function useBackgroundSync(enabled: boolean, storeId: string | null): Bac
 
     const db = localDb;
     const syncNow = async () => {
-      if (!active || !navigator.onLine || syncingRef.current) return;
+      if (!active || !navigator.onLine || simulateOffline || syncingRef.current) return;
       syncingRef.current = true;
       let hasMore = false;
       setState((current) => ({ ...current, isOnline: true, syncing: true, lastError: null }));
@@ -235,21 +235,21 @@ export function useBackgroundSync(enabled: boolean, storeId: string | null): Bac
       } finally {
         syncingRef.current = false;
         if (active) {
-          setState((current) => ({ ...current, syncing: false, isOnline: navigator.onLine }));
+          setState((current) => ({ ...current, syncing: false, isOnline: navigator.onLine && !simulateOffline }));
           if (hasMore) window.setTimeout(() => void syncNow(), 0);
         }
       }
     };
 
     const updateConnection = () => {
-      setState((current) => ({ ...current, isOnline: navigator.onLine }));
-      if (navigator.onLine) void syncNow();
+      setState((current) => ({ ...current, isOnline: navigator.onLine && !simulateOffline }));
+      if (navigator.onLine && !simulateOffline) void syncNow();
     };
     const onWake = () => {
       if (document.visibilityState === "visible") void syncNow();
     };
 
-    setState((current) => ({ ...current, isOnline: navigator.onLine }));
+    setState((current) => ({ ...current, isOnline: navigator.onLine && !simulateOffline }));
     const countSubscription = liveQuery(() => db.outbox_queue.count()).subscribe({
       next: (pendingCount) => {
         if (!active) return;
@@ -275,7 +275,7 @@ export function useBackgroundSync(enabled: boolean, storeId: string | null): Bac
       window.removeEventListener("focus", onWake);
       document.removeEventListener("visibilitychange", onWake);
     };
-  }, [enabled, storeId]);
+  }, [enabled, storeId, simulateOffline]);
 
   return state;
 }

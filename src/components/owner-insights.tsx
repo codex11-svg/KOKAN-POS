@@ -85,6 +85,7 @@ export function OwnerInsights({
     }
     const repeatCustomers = Array.from(customerVisits.values()).filter((visits) => visits > 1).length;
     const identifiedCustomers = customerVisits.size;
+    const hourlySales = Array.from({ length: 24 }, (_, hour) => hourSales.get(hour) ?? 0);
     const bestHour = Array.from(hourSales.entries()).sort((a, b) => b[1] - a[1])[0];
     const bestProduct = Array.from(productSales.values()).sort((a, b) => b.profit - a.profit)[0];
     const topCategory = Array.from(categorySales.entries()).sort((a, b) => b[1].profit - a[1].profit)[0];
@@ -113,6 +114,7 @@ export function OwnerInsights({
       identifiedCustomers,
       bestHourLabel,
       bestHourSales: bestHour?.[1] ?? 0,
+      hourlySales,
       bestProduct,
       topCategory,
       quietStock,
@@ -138,6 +140,7 @@ export function OwnerInsights({
     ["Average sale", insights.moneyPerSale, insights.periodLabel],
     ["Repeat customer rate percent", insights.repeatRate.toFixed(1), insights.periodLabel],
     ["Busiest sales hour", insights.bestHourLabel, insights.periodLabel],
+    ...insights.hourlySales.map((amount, hour) => [`Sales at ${hour.toString().padStart(2, "0")}:00`, amount, insights.periodLabel]),
     ["Top profit product", insights.bestProduct?.name ?? "N/A", insights.periodLabel],
     ["Top profit category", insights.topCategory?.[0] ?? "N/A", insights.periodLabel],
     ["Quiet in-stock product count", insights.quietStockCount, insights.periodLabel],
@@ -148,6 +151,7 @@ export function OwnerInsights({
 
   if (!insights) return <section className="data-card owner-insights-card"><div className="data-card-toolbar"><div><h3>Owner insights</h3><span>Preparing your sales and stock summary…</span></div></div></section>;
   const trendUp = insights.changePercent !== null && insights.changePercent >= 0;
+  const maxHourlySales = Math.max(1, ...insights.hourlySales);
   return (
     <section className="data-card owner-insights-card">
       <div className="data-card-toolbar owner-insights-toolbar">
@@ -169,6 +173,16 @@ export function OwnerInsights({
         <article className="owner-insight"><span>Top profit category</span><strong>{insights.topCategory?.[0] ?? "Not enough data"}</strong><small>{insights.topCategory ? `${formatMoney(insights.topCategory[1].revenue)} sales · ${formatMoney(insights.topCategory[1].profit)} estimated gross profit` : "Category sales will appear here."}</small></article>
         <article className="owner-insight"><span>Inventory at cost</span><strong>{formatMoney(insights.stockAtCost)}</strong><small>Current stock valuation using recorded cost prices</small></article>
       </div>
+      <section className="owner-hourly-sales" aria-label="Hourly sales heatmap">
+        <div><strong>Sales by hour</strong><span>Higher columns indicate busier hours · {insights.periodLabel}</span></div>
+        <div className="owner-hourly-sales-chart">
+          {insights.hourlySales.map((amount, hour) => {
+            const height = amount > 0 ? Math.max(8, amount / maxHourlySales * 100) : 3;
+            const label = new Intl.DateTimeFormat("en", { hour: "numeric", hour12: true }).format(new Date(2000, 0, 1, hour));
+            return <div className="owner-hourly-sales-cell" key={hour} title={`${label} · ${formatMoney(amount)}`} aria-label={`${label}: ${formatMoney(amount)}`}><span className="owner-hourly-sales-bar" style={{ height: `${height}%` }} />{hour % 3 === 0 && <small>{label}</small>}</div>;
+          })}
+        </div>
+      </section>
       <div className="owner-insight-lists">
         <div><strong><Lightbulb size={14} /> In stock, no sales in range</strong>{insights.quietStock.length ? <>{insights.quietStock.map((product) => <span key={product.id}>{product.name} · {product.stockQty} {product.unit}</span>)}{insights.quietStockCount > insights.quietStock.length && <span>And {insights.quietStockCount - insights.quietStock.length} more.</span>}</> : <span>No unsold in-stock items in this range.</span>}</div>
         <div><strong><Lightbulb size={14} /> Expense breakdown</strong>{insights.expenseCategories.length ? insights.expenseCategories.map(([category, amount]) => <span key={category}>{category} · {formatMoney(amount)}</span>) : <span>No expenses recorded in this range.</span>}</div>
